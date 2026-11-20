@@ -18,9 +18,11 @@ import {
   type RPackageConfig,
 } from '../../src/core/ingestion/languages/r/package-config.js';
 import { rRenameProvider } from '../../src/core/ingestion/languages/r/rename.js';
+import { _captureLogger } from '../../src/core/logger.js';
 import { rScopeResolver } from '../../src/core/ingestion/languages/r/scope-resolver.js';
 import {
   collectRUnindexedSources,
+  MAX_GITNEXUSIGNORE_BYTES,
   MAX_UNINDEXED_R_SOURCE_BYTES,
   type RUnindexedSource,
 } from '../../src/core/ingestion/languages/r/unindexed-sources.js';
@@ -129,10 +131,47 @@ describe('collectRUnindexedSources', () => {
     expect(paths(await collectRUnindexedSources(root, []))).toEqual(['ignored/x.R']);
   });
 
-  it('keeps checking R sources when the ignore file exceeds the read budget', async () => {
+  it('keeps checking R sources, and says so, when the ignore file exceeds its size cap', async () => {
     await write({ '.gitnexusignore': 'kept.R\n#', 'kept.R': 'helper(1)' });
-    await fs.truncate(path.join(root, '.gitnexusignore'), MAX_UNINDEXED_R_SOURCE_BYTES + 1);
-    expect(paths(await collectRUnindexedSources(root, []))).toEqual(['kept.R']);
+    await fs.truncate(path.join(root, '.gitnexusignore'), 1048577);
+    const cap = _captureLogger();
+    try {
+      expect(paths(await collectRUnindexedSources(root, []))).toEqual(['kept.R']);
+      const warnings = cap.records().map((r) => String(r.msg ?? ''));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('.gitnexusignore');
+      expect(warnings[0]).toContain('1048576');
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('honours an ignore file of exactly its size cap, without a warning', async () => {
+    await write({ '.gitnexusignore': 'kept.R\n#', 'kept.R': 'helper(1)' });
+    await fs.truncate(path.join(root, '.gitnexusignore'), 1048576);
+    const cap = _captureLogger();
+    try {
+      expect(paths(await collectRUnindexedSources(root, []))).toEqual([]);
+      expect(cap.records()).toHaveLength(0);
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('caps the ignore file at exactly 1 MiB', () => {
+    expect(MAX_GITNEXUSIGNORE_BYTES).toBe(1024 * 1024);
+    expect(MAX_GITNEXUSIGNORE_BYTES).toBe(1048576);
+  });
+
+  it('does not warn when there is no ignore file', async () => {
+    await write({ 'kept.R': 'helper(1)' });
+    const cap = _captureLogger();
+    try {
+      expect(paths(await collectRUnindexedSources(root, []))).toEqual(['kept.R']);
+      expect(cap.records()).toHaveLength(0);
+    } finally {
+      cap.restore();
+    }
   });
 
   it('marks a file over the size cap unreadable instead of reading it', async () => {
@@ -164,17 +203,27 @@ describe('collectRUnindexedSources', () => {
     }
   });
 
-  it('ignores a .gitnexusignore that is a symbolic link, a directory or a FIFO', async () => {
+  it('ignores a .gitnexusignore that is a symbolic link, a directory or a FIFO, with a warning each', async () => {
     await write({ 'rules.txt': 'scratch/\n', 'scratch/try.R': 'helper(1)\n' });
     await fs.symlink(path.join(root, 'rules.txt'), path.join(root, '.gitnexusignore'));
-    expect(paths(await collectRUnindexedSources(root, []))).toEqual(['scratch/try.R']);
-    await fs.rm(path.join(root, '.gitnexusignore'));
-    await fs.mkdir(path.join(root, '.gitnexusignore'));
-    expect(paths(await collectRUnindexedSources(root, []))).toEqual(['scratch/try.R']);
-    if (process.platform !== 'win32') {
-      await fs.rmdir(path.join(root, '.gitnexusignore'));
-      execFileSync('mkfifo', [path.join(root, '.gitnexusignore')]);
+    const cap = _captureLogger();
+    try {
       expect(paths(await collectRUnindexedSources(root, []))).toEqual(['scratch/try.R']);
+      await fs.rm(path.join(root, '.gitnexusignore'));
+      await fs.mkdir(path.join(root, '.gitnexusignore'));
+      expect(paths(await collectRUnindexedSources(root, []))).toEqual(['scratch/try.R']);
+      let expected = 2;
+      if (process.platform !== 'win32') {
+        await fs.rmdir(path.join(root, '.gitnexusignore'));
+        execFileSync('mkfifo', [path.join(root, '.gitnexusignore')]);
+        expect(paths(await collectRUnindexedSources(root, []))).toEqual(['scratch/try.R']);
+        expected = 3;
+      }
+      const warnings = cap.records().map((r) => String(r.msg ?? ''));
+      expect(warnings).toHaveLength(expected);
+      for (const warning of warnings) expect(warning).toContain('.gitnexusignore');
+    } finally {
+      cap.restore();
     }
   });
 
