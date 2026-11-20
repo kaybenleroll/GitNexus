@@ -14,6 +14,8 @@ import { constants as fsConstants, type Dirent } from 'fs';
 import fs from 'fs/promises';
 import path from 'path';
 import ignore, { type Ignore } from 'ignore';
+import { MAX_REPO_CONTROL_FILE_BYTES } from '../../../../config/repo-control-file.js';
+import { logger } from '../../../logger.js';
 import { parseSourceSafe } from '../../../tree-sitter/safe-parse.js';
 import { walkNamedNodes } from '../rename-tree-sitter.js';
 import { rBareName } from './bare-name.js';
@@ -31,6 +33,12 @@ export interface RUnindexedSource {
 
 /** Larger files are not read; the guard then fails closed. */
 export const MAX_UNINDEXED_R_SOURCE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * A `.gitnexusignore` larger than this is not read, the cap the repository's other control files
+ * (`.gitignore`, `.gitnexusrc`) share.
+ */
+export const MAX_GITNEXUSIGNORE_BYTES = MAX_REPO_CONTROL_FILE_BYTES;
 
 /** A repository-relative path as graph File nodes spell it: forward slashes, no leading `./`. */
 export function rPosixRelativePath(filePath: string): string {
@@ -97,18 +105,26 @@ function tokens(text: string): string[] {
   return [...words].sort();
 }
 
-/** The repository's `.gitnexusignore` rules (the user's explicit "not mine"), if any. */
+/**
+ * The repository's `.gitnexusignore` rules (the user's explicit "not mine"), if any. A file that
+ * is over {@link MAX_GITNEXUSIGNORE_BYTES}, or cannot be read as a regular file, is not used: every
+ * unindexed R source is then still checked (the safe direction), and a warning says so.
+ */
 async function gitnexusIgnore(repoRoot: string): Promise<Ignore | undefined> {
+  const file = path.join(repoRoot, '.gitnexusignore');
   try {
-    // If the rules exceed the read budget, keep checking every unindexed R source.
-    const text = await readRegularFile(
-      path.join(repoRoot, '.gitnexusignore'),
-      MAX_UNINDEXED_R_SOURCE_BYTES,
+    const text = await readRegularFile(file, MAX_GITNEXUSIGNORE_BYTES);
+    if (text !== undefined) return ignore().add(text);
+    logger.warn(
+      `R rename: ignoring .gitnexusignore (over ${String(MAX_GITNEXUSIGNORE_BYTES)} bytes or not a regular file); every unindexed R file is checked.`,
     );
-    return text === undefined ? undefined : ignore().add(text);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    logger.warn(
+      `R rename: ignoring .gitnexusignore (${(error as NodeJS.ErrnoException).code ?? 'unreadable'}); every unindexed R file is checked.`,
+    );
   }
+  return undefined;
 }
 
 /**
