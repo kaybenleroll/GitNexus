@@ -45,9 +45,11 @@ jobs:
   sonar:
     name: SonarQube
     needs: tests
+    # fork-only: skip SonarQube on kaybenleroll/GitNexus (not bound to a SonarCloud project); must never go upstream
     if: >-
       !cancelled() && github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.repository_owner != 'kaybenleroll'
     uses: ./.github/workflows/sonarqube.yml
     permissions:
       actions: read
@@ -157,7 +159,8 @@ jobs:
           TESTS: ${{ needs.tests.result }}
           E2E: ${{ needs.e2e.result }}
           SONAR: ${{ needs.sonar.result }}
-          SONAR_REQUIRED: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          # fork-only: skip SonarQube on kaybenleroll/GitNexus (not bound to a SonarCloud project); must never go upstream
+          SONAR_REQUIRED: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.repository_owner != 'kaybenleroll' }}
         run: |
           echo "Quality:        $QUALITY"
           echo "Tests:          $TESTS"
