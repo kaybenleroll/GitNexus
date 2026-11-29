@@ -81,6 +81,11 @@ export interface RPackageConfig {
    */
   truncated?: boolean;
   /**
+   * Why {@link truncated} is set, for the diagnostic ({@link reportRDiscoveryGaps}). Present only
+   * when discovery is incomplete; absent on hand-built configs.
+   */
+  discoveryGap?: RDiscoveryGap;
+  /**
    * R files of the repository that are not indexed sources (skipped directories, `.Rprofile`,
    * `R/*.S`), with the identifier tokens each contains. Set only by the rename-preview reload
    * (`refreshResolutionConfig`), so the rename guard can refuse a name such a file uses; absent
@@ -88,6 +93,24 @@ export interface RPackageConfig {
    */
   unindexedRSources?: readonly RUnindexedSource[];
 }
+
+/** What made package discovery incomplete. At least one field is set when discovery is. */
+export interface RDiscoveryGap {
+  /** A directory or `DESCRIPTION` could not be read, in the walk or in the hidden scan. */
+  readonly unreadablePath: boolean;
+  /** The hidden scan ran out of its directory budget. */
+  readonly scanBudgetExceeded: boolean;
+  /** How many `DESCRIPTION` files name a package that the walk did not register. */
+  readonly undiscoveredPackageCount: number;
+  /**
+   * The first few directories (repository-relative, sorted) of those `DESCRIPTION` files, so the
+   * diagnostic can point at a package the walk missed.
+   */
+  readonly undiscoveredPackageDirs: readonly string[];
+}
+
+/** Most undiscovered package directories the diagnostic names. */
+const MAX_LISTED_UNDISCOVERED_DIRS = 5;
 
 export interface RNamespaceInfo {
   /** True when the package has a readable NAMESPACE file. */
@@ -368,6 +391,41 @@ const quotePattern = (pattern: string): string =>
   );
 
 /**
+ * Warn, once, that package discovery is incomplete ({@link RPackageConfig.truncated}), with the
+ * reason and the bounds. Without it the only symptom is a package the index does not know: its
+ * NAMESPACE exports, `importFrom()` bindings and `pkg::fn()` calls degrade with no trace. Call it
+ * once per analysis (the post-parse hook), never per file. Silent when discovery is complete.
+ */
+export function reportRDiscoveryGaps(config: RPackageConfig): void {
+  if (config.truncated !== true) return;
+  const gap = config.discoveryGap;
+  const causes: string[] = [];
+  if (gap !== undefined) {
+    if (gap.undiscoveredPackageCount > 0) {
+      const listed = gap.undiscoveredPackageDirs.map((dir) => dir || '.').join(', ');
+      const more = gap.undiscoveredPackageCount - gap.undiscoveredPackageDirs.length;
+      causes.push(
+        `${gap.undiscoveredPackageCount} package(s) found beyond the bounds were not registered ` +
+          `(${listed}${more > 0 ? `, and ${more} more` : ''})`,
+      );
+    }
+    if (gap.scanBudgetExceeded) {
+      causes.push(
+        `the scan of the unvisited directories ran out of its ${HIDDEN_SCAN_BUDGET}-directory budget`,
+      );
+    }
+    if (gap.unreadablePath) causes.push('a directory or DESCRIPTION could not be read');
+  }
+  logger.warn(
+    `R package discovery is incomplete: ${causes.length > 0 ? causes.join('; ') : 'a package may be hidden'}. ` +
+      `The walk that registers packages reads to depth ${MAX_DISCOVERY_DEPTH} and at most ` +
+      `${MAX_DISCOVERY_DIRS} directories; a package it does not register is treated as unknown, ` +
+      `so its NAMESPACE exports and importFrom() bindings are not read and a pkg::name() call ` +
+      `that names a package not found gets no edge`,
+  );
+}
+
+/**
  * Warn, once per pattern per package, about every `exportPattern()` that is not in
  * effect: one dropped at load ({@link RNamespaceInfo.droppedExportPatterns}) or one
  * whose matcher ran out of work budget since (names it had not yet decided were read as
@@ -568,20 +626,22 @@ async function scanHiddenPackages(
   budget: number,
 ) {
   const copies = new Map<string, string>();
+  const unknownDirs: string[] = [];
   let unknownName = false;
-  let incomplete = false;
+  let unreadable = false;
+  let overBudget = false;
   const stack = [...roots];
   let remaining = budget;
   for (let dir = stack.pop(); dir !== undefined; dir = stack.pop()) {
     if (--remaining < 0) {
-      incomplete = true;
+      overBudget = true;
       break;
     }
     let entries;
     try {
       entries = await readDirSorted(dir);
     } catch {
-      incomplete = true;
+      unreadable = true;
       continue;
     }
     for (const entry of entries) {
@@ -593,14 +653,24 @@ async function scanHiddenPackages(
           const pkgName = descriptionPackageName(content);
           if (pkgName === undefined || isInstalledPackageDescription(content)) continue;
           if (knownPackageNames.has(pkgName)) copies.set(dir, pkgName);
-          else unknownName = true;
+          else {
+            unknownName = true;
+            unknownDirs.push(dir);
+          }
         } catch {
-          incomplete = true;
+          unreadable = true;
         }
       }
     }
   }
-  return { copies, unknownName, incomplete };
+  return {
+    copies,
+    unknownName,
+    unknownDirs,
+    unreadable,
+    overBudget,
+    incomplete: unreadable || overBudget,
+  };
 }
 
 /**
@@ -669,6 +739,7 @@ export async function loadRPackageConfig(repoRoot: string): Promise<RPackageConf
   const maxDirs = MAX_DISCOVERY_DIRS;
   let dirsScanned = 0;
   let truncated = false;
+  let walkUnreadable = false;
   // Directories the walk never visits (depth limit, cap leftovers): scanned at the end.
   const unvisited: string[] = [];
 
@@ -777,12 +848,14 @@ export async function loadRPackageConfig(repoRoot: string): Promise<RPackageConf
           } catch {
             // Can't read DESCRIPTION: the package it declares was not discovered.
             truncated = true;
+            walkUnreadable = true;
           }
         }
       }
     } catch {
       // Can't read directory: whatever it holds was not discovered.
       truncated = true;
+      walkUnreadable = true;
     }
   }
 
@@ -791,6 +864,17 @@ export async function loadRPackageConfig(repoRoot: string): Promise<RPackageConf
   const hidden = await scanHiddenPackages(unvisited, new Set(packages.keys()), HIDDEN_SCAN_BUDGET);
   const packageUniquenessUnknown = truncated || hidden.incomplete;
   truncated = packageUniquenessUnknown || hidden.unknownName;
+  const discoveryGap: RDiscoveryGap | undefined = truncated
+    ? {
+        unreadablePath: walkUnreadable || hidden.unreadable,
+        scanBudgetExceeded: hidden.overBudget,
+        undiscoveredPackageCount: hidden.unknownDirs.length,
+        undiscoveredPackageDirs: hidden.unknownDirs
+          .map((dir) => path.relative(repoRoot, dir).replace(/\\/g, '/'))
+          .sort()
+          .slice(0, MAX_LISTED_UNDISCOVERED_DIRS),
+      }
+    : undefined;
   const duplicatePackageDirs = new Set<string>();
   for (const dirs of dirsByPackageName.values())
     if (dirs.length > 1) for (const dir of dirs) duplicatePackageDirs.add(dir);
@@ -807,5 +891,6 @@ export async function loadRPackageConfig(repoRoot: string): Promise<RPackageConf
     duplicatePackageDirs,
     packageUniquenessUnknown,
     truncated,
+    ...(discoveryGap === undefined ? {} : { discoveryGap }),
   };
 }

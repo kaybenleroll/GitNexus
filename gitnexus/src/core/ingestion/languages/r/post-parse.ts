@@ -25,6 +25,7 @@ import type { MutableSemanticModel } from '../../model/semantic-model.js';
 import type { PostParseContext } from '../../language-provider.js';
 import {
   loadRPackageConfig,
+  reportRDiscoveryGaps,
   reportRExportPatternProblems,
   rExportPatternsIncomplete,
   rExportLocaleUnknown,
@@ -247,5 +248,6 @@ export const rPostParse = async (ctx: PostParseContext): Promise<void> => {
   attachDeferredROwners(ctx.graph, ctx.model, 'Property', 'HAS_PROPERTY');
   const config = await loadRPackageConfig(ctx.repoPath);
   refineRExportStatus(ctx.graph, config);
+  reportRDiscoveryGaps(config);
   reportRExportPatternProblems(config);
 };
