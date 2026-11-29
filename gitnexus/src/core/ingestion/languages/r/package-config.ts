@@ -64,11 +64,12 @@ export interface RPackageConfig {
   /**
    * True when discovery cannot rule out an undiscovered package: a directory
    * of the main walk could not be read, or a subtree the walk skipped (below
-   * the depth limit, or still queued when the directory cap stopped it) may
-   * hide a package. Skipped subtrees are scanned once more for `DESCRIPTION`
+   * the depth limit {@link MAX_DISCOVERY_DEPTH}, or still queued when the
+   * directory cap {@link MAX_DISCOVERY_DIRS} stopped it) may hide a package. Skipped subtrees are scanned once more for `DESCRIPTION`
    * files (see {@link hidesUndiscoveredPackage}); the flag is set only when
    * that scan finds a `Package:` name absent from {@link packages}, exceeds
-   * its directory budget, or hits an unreadable path. A skipped subtree with
+   * its own directory budget ({@link HIDDEN_SCAN_BUDGET}, a different limit
+   * from the walk's), or hits an unreadable path. A skipped subtree with
    * no package inside (`tests/testthat/fixtures/...`, `inst/extdata/...`) or
    * only a same-name copy of an already-discovered package does NOT truncate.
    * A package missing from {@link packages} is then not proven absent from the
@@ -471,7 +472,31 @@ function preferredPackageDir(pkgDir: string): string {
   return `${String(depth).padStart(6, '0')}\0${pkgDir}`;
 }
 
-/** Global directory budget for {@link hidesUndiscoveredPackage} across all its roots. */
+/**
+ * How deep the main discovery walk goes: the repository root is depth 0, and a directory at
+ * depth 3 (`a/b/c`) is still read, so a `DESCRIPTION` in `a/b/c` registers its package and one in
+ * `a/b/c/d` does not. A child of a depth-3 directory is not visited by the walk; the hidden
+ * scan ({@link HIDDEN_SCAN_BUDGET}) reads it instead.
+ */
+const MAX_DISCOVERY_DEPTH = 3;
+
+/**
+ * How many directories the main discovery walk reads, the repository root included. The walk is
+ * breadth-first over directories in code-unit order, so the cap drops the deepest and
+ * last-sorting directories first. Directories still queued when the cap is reached are not read
+ * by the walk; the hidden scan ({@link HIDDEN_SCAN_BUDGET}) reads them instead.
+ */
+const MAX_DISCOVERY_DIRS = 200;
+
+/**
+ * A second, independent budget: the number of directories {@link scanHiddenPackages} reads,
+ * summed over every subtree the main walk left unvisited (below {@link MAX_DISCOVERY_DEPTH} or
+ * queued past {@link MAX_DISCOVERY_DIRS}). That scan only looks for a `DESCRIPTION` naming a
+ * package the walk did not register. It never registers a package: a package it finds sets the
+ * truncated flag (or, for a second copy of a known name, the duplicate record), and running out
+ * of this budget sets the flag too. It is not a bound on the walk, and 200 and 5000 are not
+ * alternatives to each other.
+ */
 const HIDDEN_SCAN_BUDGET = 5000;
 
 /**
@@ -640,8 +665,8 @@ export async function loadRPackageConfig(repoRoot: string): Promise<RPackageConf
   // repository carries must not multiply the per-matcher cost.
   const loadBudget = new SharedWorkBudget();
   const scanQueue: { dir: string; depth: number }[] = [{ dir: repoRoot, depth: 0 }];
-  const maxDepth = 3;
-  const maxDirs = 200;
+  const maxDepth = MAX_DISCOVERY_DEPTH;
+  const maxDirs = MAX_DISCOVERY_DIRS;
   let dirsScanned = 0;
   let truncated = false;
   // Directories the walk never visits (depth limit, cap leftovers): scanned at the end.
