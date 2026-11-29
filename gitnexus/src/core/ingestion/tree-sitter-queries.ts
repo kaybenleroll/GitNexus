@@ -16,6 +16,7 @@ import {
   DEFAULT_EXPORT_IDENTIFIER_NOT_ANY_OF_PREDICATE,
 } from './ts-js-hoc-utils.js';
 import { unboundCallableQuery } from './languages/typescript/unbound-callables.js';
+import { rCalleePattern } from './languages/r/naming-argument.js';
 
 // TypeScript queries - works with tree-sitter-typescript
 export const TYPESCRIPT_QUERIES = `
@@ -3118,7 +3119,7 @@ export const R_QUERIES = `
 ; unbounded run of leading comments and named arguments without a repeated
 ; sibling group, which is quadratic in the argument count.
 (call
-  function: (identifier) @_fn
+  function: ${rCalleePattern('_fn')}
   (#match? @_fn "^(setClass|setRefClass)$")
   arguments: (arguments
     (argument
@@ -3189,7 +3190,7 @@ export const R_QUERIES = `
 ; The call itself, assigned or not: \`Person <- setRefClass(...)\` and a bare
 ; \`setRefClass(...)\` define the same methods.
 (call
-  function: (identifier) @_refFn
+  function: ${rCalleePattern('_refFn')}
   (#match? @_refFn "^setRefClass$")
   arguments: (arguments
     (argument
@@ -3205,7 +3206,7 @@ export const R_QUERIES = `
 
 ; ── S4 setGeneric() (generic function declaration) ───────────────────────────
 (call
-  function: (identifier) @_fn
+  function: ${rCalleePattern('_fn')}
   (#match? @_fn "^setGeneric$")
   arguments: (arguments
     (argument
@@ -3214,7 +3215,7 @@ export const R_QUERIES = `
 
 ; ── S4 setMethod() (method implementation for a class) ──────────────────────
 (call
-  function: (identifier) @_fn
+  function: ${rCalleePattern('_fn')}
   (#match? @_fn "^setMethod$")
   arguments: (arguments
     (argument
@@ -3287,7 +3288,7 @@ export const R_QUERIES = `
 
 ; ── S4 slots / representation ────────────────────────────────────────────────
 (call
-  function: (identifier) @_fn
+  function: ${rCalleePattern('_fn')}
   (#match? @_fn "^(setClass|setRefClass)$")
   arguments: (arguments
     (argument
@@ -3306,7 +3307,7 @@ export const R_QUERIES = `
 ; The callee is captured as @_vecOwner, not @_fn, so these string captures are not
 ; mistaken for the class-naming argument by isRNonNamingArgumentCapture.
 (call
-  function: (identifier) @_vecOwner
+  function: ${rCalleePattern('_vecOwner')}
   (#match? @_vecOwner "^(setClass|setRefClass)$")
   arguments: (arguments
     (argument
@@ -3408,7 +3409,7 @@ export const R_QUERIES = `
 
 ; ── S4 slots / RefClass fields by position ───────────────────────────────────
 (call
-  function: (identifier) @_posOwner
+  function: ${rCalleePattern('_posOwner')}
   (#match? @_posOwner "^(setClass|setRefClass)$")
   arguments: (arguments
     (argument
@@ -3423,7 +3424,7 @@ export const R_QUERIES = `
 ; An unnamed character vector in the member list names RefClass fields (class ANY); in
 ; \`representation\` an unnamed string is a superclass, which the provider filter rules out.
 (call
-  function: (identifier) @_posVecOwner
+  function: ${rCalleePattern('_posVecOwner')}
   (#match? @_posVecOwner "^(setClass|setRefClass)$")
   arguments: (arguments
     (argument
