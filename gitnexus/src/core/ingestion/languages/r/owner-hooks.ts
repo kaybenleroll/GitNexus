@@ -7,7 +7,9 @@
  * owner node. Members whose owner is a string (`setMethod("area", "Circle",
  * ...)`) or a top-level R6/RefClass call are instead tied to their class after
  * all chunks merge: `definitionPropertiesExtractor` records the owner name as
- * an `ownerNameHint`, resolved by R's `postParse` hook.
+ * an `ownerNameHint`, resolved by R's `postParse` hook. The same extractor flags a named
+ * function defined inside another function (`rNestedFunction`), which `postParse` reads to
+ * keep it out of the exported set.
  */
 
 import type { SyntaxNode } from '../../utils/ast-helpers.js';
@@ -18,6 +20,20 @@ import {
   getRTopLevelPropertyOwnerName,
 } from '../../field-extractors/r.js';
 import { getRTopLevelMethodOwnerName } from '../../method-extractors/r.js';
+
+/**
+ * Transient marker on a `Function` node defined inside another function body. It is not part of
+ * the graph schema: R's `postParse` hook reads it to tag the node as not exported, then drops it.
+ */
+export const R_NESTED_FUNCTION_PROPERTY = 'rNestedFunction';
+
+/** Whether any ancestor of `definitionNode` is a function body (it is a local, not a top-level). */
+const isInsideRFunction = (definitionNode: SyntaxNode): boolean => {
+  for (let ancestor = definitionNode.parent; ancestor; ancestor = ancestor.parent) {
+    if (ancestor.type === 'function_definition') return true;
+  }
+  return false;
+};
 
 /** `LanguageProvider.resolveMemberOwnerNode` for R. */
 export const rResolveMemberOwnerNode = (definitionNode: SyntaxNode): SyntaxNode | null =>
@@ -39,11 +55,16 @@ export const rResolveDetachedOwnerName = (ancestor: SyntaxNode): string | undefi
  * `LanguageProvider.definitionPropertiesExtractor` for R: the deferred owner
  * name (`ownerNameHint`) of a `Method`/`Property` whose owning class is named by
  * a string argument or a top-level R6/RefClass call rather than a syntactic
- * ancestor.
+ * ancestor, and the nested-function marker of a `Function` defined inside another function.
  */
 export const rDefinitionProperties = (
   ctx: DefinitionPropertiesContext,
 ): Readonly<Record<string, unknown>> | undefined => {
+  if (ctx.nodeLabel === 'Function') {
+    return isInsideRFunction(ctx.definitionNode)
+      ? { [R_NESTED_FUNCTION_PROPERTY]: true }
+      : undefined;
+  }
   const ownerNameHint =
     ctx.nodeLabel === 'Method'
       ? (getRTopLevelMethodOwnerName(ctx.definitionNode) ??
