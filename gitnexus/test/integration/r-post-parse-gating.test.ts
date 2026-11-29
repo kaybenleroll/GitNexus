@@ -92,10 +92,7 @@ describe('R post-parse gating', () => {
 
   it('collects exported types after refining R package visibility in a mixed repo', async () => {
     const sources = {
-      'R/types.R': [
-        'Box <- R6Class("Box", public=list(counter=1L))',
-        'Slot <- setClass("Slot", slots=c(value="numeric"))',
-      ].join('\n'),
+      'R/types.R': ['Box <- R6Class("Box", private=list(counter=1L))'].join('\n'),
       'src/other.ts': 'export function message(): string { return "ok" }',
     };
     const root = makeRepo({
@@ -133,7 +130,6 @@ describe('R post-parse gating', () => {
     for (const { exportedTypeMap } of [cold, warm]) {
       expect(exportedTypeMap.get('src/other.ts')?.get('message')).toBe('string');
       expect(exportedTypeMap.get('R/types.R')?.has('counter')).toBeFalsy();
-      expect(exportedTypeMap.get('R/types.R')?.has('value')).toBeFalsy();
     }
   }, 60000);
 

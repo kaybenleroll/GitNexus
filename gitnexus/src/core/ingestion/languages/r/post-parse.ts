@@ -14,10 +14,11 @@
  *   3. Register the symbol into MutableMethodRegistry / MutableFieldRegistry
  *   4. Emit the HAS_METHOD / HAS_PROPERTY graph edge
  *
- * NAMESPACE-aware export refinement also runs here — ExportChecker doesn't have
- * a file-path context, so it defaults all R symbols to public. Once we know
- * which package's `R/` directory each file lives in, we flip `isExported` to false
- * for symbols that aren't in the NAMESPACE exports.
+ * Export refinement also runs here — ExportChecker doesn't have a file-path context, so it
+ * defaults all R symbols to public. A class member follows its own visibility and a function
+ * defined inside another function is never exported; every other symbol is matched, once we
+ * know which package's `R/` directory its file lives in, against that package's NAMESPACE
+ * exports, and flipped to `isExported: false` when it is not in them.
  */
 
 import type { KnowledgeGraph } from '../../../graph/types.js';
@@ -35,6 +36,7 @@ import {
 } from './package-config.js';
 import { rBareName } from './bare-name.js';
 import { rOwningPackageDir } from './namespace-imports.js';
+import { R_NESTED_FUNCTION_PROPERTY } from './owner-hooks.js';
 import type { GraphNode, SymbolDefinition } from 'gitnexus-shared';
 import { SupportedLanguages } from 'gitnexus-shared';
 import { generateId } from '../../../../lib/utils.js';
@@ -169,13 +171,43 @@ export const attachDeferredROwners = (
 };
 
 /**
- * Refine R export status based on NAMESPACE files. A file belongs to the package whose
- * `R/` directory contains it (the nearest enclosing discovered package; R loads nothing else
- * into a package namespace), so only `R/` symbols are tested against that package's NAMESPACE:
- * a symbol that package does not export is flipped to `isExported: false`, unless the NAMESPACE
- * was not fully read (an unreadable directive) or an `exportPattern()` was dropped or cut short,
- * in which case no name is proven private and the default is kept. Files outside every
- * package's `R/` (`tests/`, `vignettes/`, `inst/`, scripts, ...) and packages without a
+ * Tag the symbols whose export status does not depend on NAMESPACE, and return their ids so the
+ * NAMESPACE matching leaves them alone. A `Method` or `Property` carrying a `visibility` is a
+ * class member: public members are exported, private ones are not, whatever their bare name
+ * (a member that shares a name with a NAMESPACE export is not that export, and a public member
+ * of a package's class is reachable whether or not its name is listed). A `Function` the
+ * extractor marked as defined inside another function is a local helper: not exported. The
+ * transient nested-function marker is dropped here, after it is read.
+ */
+const applyROwnerExportRule = (graph: KnowledgeGraph): Set<string> => {
+  const settled = new Set<string>();
+  graph.forEachNode((node: GraphNode) => {
+    if (node.properties.language !== SupportedLanguages.R) return;
+    if (node.label === 'Function') {
+      if (node.properties[R_NESTED_FUNCTION_PROPERTY] !== true) return;
+      delete node.properties[R_NESTED_FUNCTION_PROPERTY];
+      node.properties.isExported = false;
+      settled.add(node.id);
+      return;
+    }
+    if (node.label !== 'Method' && node.label !== 'Property') return;
+    const visibility = node.properties.visibility;
+    if (visibility !== 'public' && visibility !== 'private') return;
+    node.properties.isExported = visibility === 'public';
+    settled.add(node.id);
+  });
+  return settled;
+};
+
+/**
+ * Refine R export status. Class members and nested functions follow their own rule (see
+ * `applyROwnerExportRule`), in or out of a package. For the rest, a file belongs to the package
+ * whose `R/` directory contains it (the nearest enclosing discovered package; R loads nothing
+ * else into a package namespace), so only `R/` symbols are tested against that package's
+ * NAMESPACE: a symbol that package does not export is flipped to `isExported: false`, unless the
+ * NAMESPACE was not fully read (an unreadable directive) or an `exportPattern()` was dropped or
+ * cut short, in which case no name is proven private and the default is kept. Files outside
+ * every package's `R/` (`tests/`, `vignettes/`, `inst/`, scripts, ...) and packages without a
  * NAMESPACE file keep the default public behaviour; a nested package without a NAMESPACE does
  * not inherit its enclosing package's.
  */
@@ -183,6 +215,7 @@ export const refineRExportStatus = (
   graph: KnowledgeGraph,
   rPackageConfig: RPackageConfig | null,
 ): void => {
+  const settled = applyROwnerExportRule(graph);
   if (!rPackageConfig || rPackageConfig.namespaceInfoByPackageDir.size === 0) return;
 
   // Nodes of one file share an owner; resolve it once per file.
@@ -204,6 +237,7 @@ export const refineRExportStatus = (
 
   graph.forEachNode((node: GraphNode) => {
     if (node.properties.language !== SupportedLanguages.R) return;
+    if (settled.has(node.id)) return;
     const filePath = typeof node.properties.filePath === 'string' ? node.properties.filePath : '';
     if (!filePath) return;
 
@@ -240,7 +274,7 @@ export const refineRExportStatus = (
 
 /**
  * R's `LanguageProvider.postParse` hook: deferred owner attach for methods and
- * properties, then NAMESPACE-driven export refinement. Runs once per analyze,
+ * properties, then export refinement (member and nested-function rules, then NAMESPACE). Runs once per analyze,
  * after every chunk is merged and before scope resolution.
  */
 export const rPostParse = async (ctx: PostParseContext): Promise<void> => {
