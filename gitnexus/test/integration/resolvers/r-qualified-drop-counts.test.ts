@@ -47,19 +47,38 @@ describe('R qualified drop counts', () => {
       );
     }, 60000);
 
-    it('counts the sites of unknown locality, and none as external', () => {
+    it('keeps the sites of unknown locality for the name guess, dropping only those a decoy claims', () => {
       expect(result).toBeDefined();
       const counts = rQualifiedDropCounts();
-      // invisiblepkg::unk_fn and dplyr::filter.
-      expect(counts.byReason['unknown-locality']).toBe(2);
+      // invisiblepkg::unk_fn and dplyr::filter: both have a same-file definition of the name, so
+      // the caller's own scope claims it; pathpkg::path_fn is local through its R/ directory.
+      expect(counts.byReason['caller-claims-name']).toBe(2);
+      expect(counts.byReason['unknown-locality']).toBe(0);
       expect(counts.byReason.external).toBe(0);
+      expect(counts.keptUnknownLocality).toBe(0);
       expect(counts.total).toBe(2);
+    });
+
+    it('counts a kept unknown-locality site and a different-package veto apart (description-forms)', async () => {
+      await runPipelineFromRepo(
+        path.join(FIXTURES, 'r-qualified-calls-description-forms'),
+        () => {},
+      );
+      const counts = rQualifiedDropCounts();
+      // ghostpkg::inner_fn: inner_fn sits under innerpkg's DESCRIPTION.
+      expect(counts.byReason['other-package']).toBe(1);
+      // invisiblepkg::unk_fn (the caller file defines unk_fn) and shadowpkg::shadow_fn (the caller
+      // binds it locally).
+      expect(counts.byReason['caller-claims-name']).toBe(2);
+      // loosepkg::loose_fn and dupepkg::dup_fn reach the name guess (the latter is ambiguous there).
+      expect(counts.keptUnknownLocality).toBe(2);
+      expect(counts.byReason['unknown-locality']).toBe(0);
     });
 
     it('replaces the tally on the next pass instead of accumulating', async () => {
       await runPipelineFromRepo(path.join(FIXTURES, 'r-no-description'), () => {});
       const counts = rQualifiedDropCounts();
-      expect(counts.byReason['unknown-locality']).toBe(0);
+      expect(counts.byReason['caller-claims-name']).toBe(0);
       expect(counts.byReason.external).toBeGreaterThan(0);
     });
   });
@@ -76,9 +95,12 @@ describe('R qualified drop counts', () => {
   describe('debug output', () => {
     const counts = {
       total: 5,
+      keptUnknownLocality: 0,
       byReason: {
         external: 3,
         'unknown-locality': 0,
+        'other-package': 0,
+        'caller-claims-name': 0,
         'duplicate-definition': 2,
         'not-exported': 0,
         'no-definition': 0,
@@ -92,9 +114,24 @@ describe('R qualified drop counts', () => {
       expect(
         formatRQualifiedDropCounts({
           total: 1,
+          keptUnknownLocality: 0,
           byReason: { ...counts.byReason, external: 1, 'duplicate-definition': 0 },
         }),
       ).toBe('r qualified calls: 1 site dropped (external 1)');
+      expect(
+        formatRQualifiedDropCounts({
+          total: 1,
+          keptUnknownLocality: 2,
+          byReason: {
+            ...counts.byReason,
+            'other-package': 1,
+            external: 0,
+            'duplicate-definition': 0,
+          },
+        }),
+      ).toBe(
+        'r qualified calls: 1 site dropped (other-package 1); 2 of unknown locality kept for the name guess',
+      );
     });
 
     it('writes one line only when debug is enabled and a site was dropped', async () => {

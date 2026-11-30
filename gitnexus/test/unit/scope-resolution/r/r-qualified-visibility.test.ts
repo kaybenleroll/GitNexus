@@ -29,6 +29,7 @@ import {
 } from '../../../../src/core/ingestion/languages/r/package-config.js';
 import {
   populateRQualifiedCalls,
+  rQualifiedDropCounts,
   resolveRQualifiedFreeCall,
 } from '../../../../src/core/ingestion/languages/r/qualified-call.js';
 import { expandRWildcardNames } from '../../../../src/core/ingestion/languages/r/scope-resolver.js';
@@ -229,17 +230,32 @@ describe('populateRQualifiedCalls: no qualified site survives without a precise 
     expect(resolveRQualifiedFreeCall(reexport as object, after)?.filePath).toBe('oth/R/o.R');
   });
 
-  it('drops every qualified site when locality cannot be decided (no config, truncated discovery)', () => {
+  it('keeps a site of undecidable locality without a target, and only for the name guess (no config, truncated discovery)', () => {
     for (const cfg of [null, cfgFor({ truncated: true })]) {
       const after = run(cfg);
+      const unknown = new Set(['anything']);
       for (const site of qualifiedSites(after)) {
-        expect(resolveRQualifiedFreeCall(site, after), site.name).toBeDefined();
+        // A target only for a local package's site; an unknown one is a bare name guess.
+        if (unknown.has(site.name)) expect(resolveRQualifiedFreeCall(site, after)).toBeUndefined();
+        else expect(resolveRQualifiedFreeCall(site, after), site.name).toBeDefined();
       }
     }
-    // truncated: `ext` is unknown, `exp`/`dup` are still local through the config.
-    expect(qualifiedSites(run(cfgFor({ truncated: true }))).map((s) => s.name)).not.toContain(
+    // truncated: `ext` is unknown and kept as a guess; `exp`/`dup` are still local via the config.
+    expect(qualifiedSites(run(cfgFor({ truncated: true }))).map((s) => s.name)).toContain(
       'anything',
     );
+    expect(rQualifiedDropCounts().keptUnknownLocality).toBe(1);
+  });
+
+  it('drops a site of unknown locality when the caller scope claims the bare name', () => {
+    // `ghost` is a module-scope definition of the caller file: the lexical tiers would bind it.
+    const files = [
+      parse('ghost <- function() 0\nk <- function() nowhere::ghost()', 'scripts/use.R'),
+      parse('other <- function() nowhere::spare()\nspare <- function() 1', 'scripts/other.R'),
+    ];
+    populateRQualifiedCalls(files, {});
+    expect(qualifiedSites(files[0])).toHaveLength(0);
+    expect(rQualifiedDropCounts().byReason['caller-claims-name']).toBe(2);
   });
 
   it('a caller inside the package tree reaches a private name through ::, one outside does not', () => {

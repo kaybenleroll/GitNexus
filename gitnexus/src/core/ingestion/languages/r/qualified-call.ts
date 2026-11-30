@@ -36,18 +36,27 @@
  *    never through a package already visited. Anything else drops the site: a name not
  *    exported, no `importFrom`, an external or multiply-defining origin, a cycle, a chain
  *    that ends in an external package or a package without the name, or `:::`;
- *  - `unknown` locality (discovery truncated, or no config): the site is dropped.
+ *  - `unknown` locality (discovery truncated, or no config): the package may belong to a
+ *    package discovery never saw, so the site is kept WITHOUT a recorded target and meets only the
+ *    name guess (0.5, `global-name-fallback`), never the 0.85 tier: a guess is less than proof, and
+ *    nothing here proves the candidate is in the named package. It is dropped, vetoing the guess,
+ *    in three cases: some top-level definition of the name sits under a registered package whose
+ *    `DESCRIPTION` names a different package than `pkg` (that definition is provably not `pkg`'s;
+ *    a definition outside every package, such as a loose script, is not vetoed); the caller's own
+ *    scope chain already binds the bare name (the lexical tiers would bind that decoy ahead of the
+ *    guess, as a wrong edge); or the qualifier cannot be parsed. Every kept site is tallied.
  *
  * Every dropped site is counted by reason ({@link rQualifiedDropCounts}); the counter is R-owned
  * and no resolution outcome is recorded for a dropped site (a dropped site has no precise target
  * for a shared reason to describe). `GITNEXUS_DEBUG_R_QUALIFIED_DROPS=1` prints one summary line
  * per pass.
  *
- * Invariant: after this pass no qualified call site survives without a recorded
- * precise target. The free-call fallback never reads `rawQualifiedName` between its
- * explicit-path hook and the scope-chain walk, so a kept site without a target would
- * walk the lexical scope on the bare tail and bind a caller-local decoy
- * (`pkg::missing()` to the caller's own `missing`).
+ * Invariant: after this pass a qualified call site survives without a recorded precise target
+ * only when its package locality is unknown and no name in the caller's scope chain claims the
+ * bare tail. The free-call fallback never reads `rawQualifiedName` between its explicit-path hook
+ * and the scope-chain walk, so any other kept site without a target would walk the lexical scope
+ * on the bare tail and bind a caller-local decoy (`pkg::missing()` to the caller's own
+ * `missing`).
  *
  * The per-package definition counts are also recorded for the
  * global-name-fallback veto (`isRGlobalNameFallbackPlausible`).
@@ -220,8 +229,12 @@ let preciseBySite: Map<string, SymbolDefinition> = new Map();
 export type RQualifiedDropReason =
   /** The package is certainly not a package of the repository (discovery completed). */
   | 'external'
-  /** Discovery was cut short, or package identity is uncertain: locality cannot be decided. */
+  /** The qualifier names no package that can be read (no locality to decide). */
   | 'unknown-locality'
+  /** Locality unknown, and a definition of the name sits under a different package's `DESCRIPTION`. */
+  | 'other-package'
+  /** Locality unknown, and the caller's scope chain already binds the bare name (a lexical decoy). */
+  | 'caller-claims-name'
   /** The named package (or a re-export origin) defines the name more than once. */
   | 'duplicate-definition'
   /** A `::` to a name the package does not provably export, from outside its tree. */
@@ -232,12 +245,16 @@ export type RQualifiedDropReason =
 /** The qualified sites dropped by the last pass, in total and by reason. */
 export interface RQualifiedDropCounts {
   readonly total: number;
+  /** Sites of unknown package locality that were kept for the 0.5 name guess (not dropped). */
+  readonly keptUnknownLocality: number;
   readonly byReason: Readonly<Record<RQualifiedDropReason, number>>;
 }
 
 const DROP_REASONS: readonly RQualifiedDropReason[] = [
   'external',
   'unknown-locality',
+  'other-package',
+  'caller-claims-name',
   'duplicate-definition',
   'not-exported',
   'no-definition',
@@ -246,6 +263,8 @@ const DROP_REASONS: readonly RQualifiedDropReason[] = [
 const emptyDropTally = (): Record<RQualifiedDropReason, number> => ({
   external: 0,
   'unknown-locality': 0,
+  'other-package': 0,
+  'caller-claims-name': 0,
   'duplicate-definition': 0,
   'not-exported': 0,
   'no-definition': 0,
@@ -253,6 +272,7 @@ const emptyDropTally = (): Record<RQualifiedDropReason, number> => ({
 
 /** Module state like {@link preciseBySite}: replaced by every {@link populateRQualifiedCalls} call. */
 let dropTally: Record<RQualifiedDropReason, number> = emptyDropTally();
+let keptUnknownLocality = 0;
 
 /**
  * The qualified call sites the last {@link populateRQualifiedCalls} pass dropped, by reason. A
@@ -263,7 +283,7 @@ export function rQualifiedDropCounts(): RQualifiedDropCounts {
   const byReason = Object.freeze({ ...dropTally });
   let total = 0;
   for (const reason of DROP_REASONS) total += byReason[reason];
-  return Object.freeze({ total, byReason });
+  return Object.freeze({ total, keptUnknownLocality, byReason });
 }
 
 /** One line for the debug log: the total and the non-zero reasons. */
@@ -272,7 +292,11 @@ export function formatRQualifiedDropCounts(counts: RQualifiedDropCounts): string
     (reason) => `${reason} ${counts.byReason[reason]}`,
   );
   const unit = counts.total === 1 ? 'site' : 'sites';
-  return `r qualified calls: ${counts.total} ${unit} dropped${parts.length > 0 ? ` (${parts.join(', ')})` : ''}`;
+  const kept =
+    counts.keptUnknownLocality > 0
+      ? `; ${counts.keptUnknownLocality} of unknown locality kept for the name guess`
+      : '';
+  return `r qualified calls: ${counts.total} ${unit} dropped${parts.length > 0 ? ` (${parts.join(', ')})` : ''}${kept}`;
 }
 
 /** Where {@link logRQualifiedDrops} writes: the part of a logger it needs. */
@@ -292,7 +316,8 @@ const defaultDropSink = (): RQualifiedDropSink =>
 export function logRQualifiedDrops(sink: RQualifiedDropSink = defaultDropSink()): void {
   if (!sink.isLevelEnabled('debug')) return;
   const counts = rQualifiedDropCounts();
-  if (counts.total > 0) sink.debug(formatRQualifiedDropCounts(counts));
+  if (counts.total > 0 || counts.keptUnknownLocality > 0)
+    sink.debug(formatRQualifiedDropCounts(counts));
 }
 
 const siteKey = (filePath: string, atRange: { startLine: number; startCol: number }): string =>
@@ -343,6 +368,7 @@ export function populateRQualifiedCalls(
 ): void {
   preciseBySite = new Map();
   dropTally = emptyDropTally();
+  keptUnknownLocality = 0;
   pruneAmbiguousDottedCalls(parsedFiles);
   const cfg = (ctx.resolutionConfig as RPackageConfig | null | undefined) ?? null;
   if (cfg !== null) {
@@ -396,6 +422,30 @@ export function populateRQualifiedCalls(
     return byName;
   };
 
+  // Every top-level definition in the workspace, by name (first use only): the candidates the
+  // name guess can pick from for a site of unknown locality.
+  let workspaceDefinitions: Map<string, SymbolDefinition[]> | undefined;
+  /** A definition under a registered package that `pkg` is not: provably not `pkg`'s. */
+  const belongsToOtherPackage = (def: SymbolDefinition, pkg: string): boolean => {
+    const owner = cfg === null ? undefined : rPackageDirForFile(def.filePath, cfg);
+    return owner !== undefined && owner.name !== pkg;
+  };
+  const scopesOfFile = new Map<string, Map<string, ParsedFile['scopes'][number]>>();
+  /** Whether the caller's scope chain from `site` upward binds `name`: the lexical tiers win. */
+  const callerClaimsName = (parsed: ParsedFile, site: ReferenceSite, name: string): boolean => {
+    let scopes = scopesOfFile.get(parsed.filePath);
+    if (scopes === undefined) {
+      scopes = new Map(parsed.scopes.map((scope) => [scope.id, scope]));
+      scopesOfFile.set(parsed.filePath, scopes);
+    }
+    let scope = scopes.get(site.inScope);
+    while (scope !== undefined) {
+      if (scope.bindings.has(name) || scope.bindings.has(`\`${name}\``)) return true;
+      scope = scope.parent === null ? undefined : scopes.get(scope.parent);
+    }
+    return false;
+  };
+
   // Decide each site.
   for (let i = 0; i < parsedFiles.length; i++) {
     const parsed = parsedFiles[i];
@@ -407,8 +457,27 @@ export function populateRQualifiedCalls(
       }
       const pkg = parseRQualifier(site.rawQualifiedName);
       const locality = pkg === undefined ? 'unknown' : localityOf(pkg);
-      if (pkg === undefined || locality !== 'local') {
-        dropTally[locality === 'external' ? 'external' : 'unknown-locality']++;
+      if (pkg === undefined) {
+        dropTally['unknown-locality']++;
+        continue;
+      }
+      if (locality === 'external') {
+        dropTally.external++;
+        continue;
+      }
+      if (locality === 'unknown') {
+        const symbol = rBareName(site.name);
+        if (callerClaimsName(parsed, site, symbol)) {
+          dropTally['caller-claims-name']++;
+          continue;
+        }
+        workspaceDefinitions ??= collectTopLevelDefinitions(parsedFiles);
+        if (workspaceDefinitions.get(symbol)?.some((def) => belongsToOtherPackage(def, pkg))) {
+          dropTally['other-package']++;
+          continue;
+        }
+        keptUnknownLocality++;
+        kept.push(site);
         continue;
       }
       const decision = resolveLocalQualifiedSite(
