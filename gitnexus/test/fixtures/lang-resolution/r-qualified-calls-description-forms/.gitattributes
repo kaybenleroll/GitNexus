@@ -1,0 +1,2 @@
+# Keep the CRLF line endings and byte-order mark of this DESCRIPTION: the test reads them.
+oddly_named_dir/DESCRIPTION -text

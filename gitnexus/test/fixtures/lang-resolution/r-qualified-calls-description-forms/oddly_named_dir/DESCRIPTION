@@ -1,0 +1,5 @@
+﻿Title: Odd Formatting
+Description: A package field after other fields,
+    with a continuation line.
+Package:	oddpkg  
+Version: 0.1.0
