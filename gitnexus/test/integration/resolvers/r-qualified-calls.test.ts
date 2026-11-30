@@ -221,6 +221,57 @@ describe('R qualified calls: discovery truncated (r-qualified-calls-truncated)',
   });
 });
 
+describe('R qualified calls: unusual DESCRIPTION files under truncated discovery (r-qualified-calls-description-forms)', () => {
+  let result: PipelineResult;
+
+  beforeAll(async () => {
+    result = await runPipelineFromRepo(
+      path.join(FIXTURES, 'r-qualified-calls-description-forms'),
+      () => {},
+    );
+  }, 60000);
+
+  const F = 'caller/R/calls.R';
+
+  // Discovery is truncated (a package sits below the depth limit), so a qualifier discovery has
+  // not registered has unknown locality and its site is dropped: no qualified site reaches a
+  // name guess. The cases below pin which edges survive and which sites go.
+  it('keeps the edge for a package whose DESCRIPTION has no Package field (named by its R/ directory)', () => {
+    expect(summaries(result, 'nofield_user', F)).toEqual([
+      'nofield_fn:nofield/R/nf.R:import-resolved:0.85',
+    ]);
+  });
+
+  it('keeps the edge for a Package field after other fields, with a tab, CRLF and a byte-order mark', () => {
+    expect(summaries(result, 'odd_format_user', F)).toEqual([
+      'odd_fn:oddly_named_dir/R/odd.R:import-resolved:0.85',
+    ]);
+  });
+
+  it('keeps the edge of each package of a nested DESCRIPTION pair', () => {
+    expect(summaries(result, 'outer_user', F)).toEqual([
+      'outer_fn:outer/R/o.R:import-resolved:0.85',
+    ]);
+    expect(summaries(result, 'inner_user', F)).toEqual([
+      'inner_fn:outer/inst/innerpkg/R/i.R:import-resolved:0.85',
+    ]);
+  });
+
+  it('gives no edge to a candidate whose nearest DESCRIPTION names a different package', () => {
+    // `inner_fn` lives under outer/ but its nearest DESCRIPTION names innerpkg; the same-file
+    // decoy `inner_fn` is not reached either.
+    expect(summaries(result, 'wrong_package_user', F)).toEqual([]);
+  });
+
+  it('gives no edge to a loose script of no package', () => {
+    expect(summaries(result, 'loose_script_user', F)).toEqual([]);
+  });
+
+  it('still drops a package that discovery cannot see', () => {
+    expect(summaries(result, 'invisible_user', F)).toEqual([]);
+  });
+});
+
 describe('R qualified calls: skipped directory without a package (r-qualified-calls-deep-fixtures)', () => {
   let result: PipelineResult;
 
