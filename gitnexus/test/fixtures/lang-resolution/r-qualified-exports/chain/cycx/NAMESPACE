@@ -1,0 +1,2 @@
+importFrom(cycy, g)
+export(g)

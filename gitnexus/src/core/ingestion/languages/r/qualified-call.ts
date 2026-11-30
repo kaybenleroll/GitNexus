@@ -31,8 +31,11 @@
  *  - `local` with no definition: a re-export is the one case that resolves. When
  *    the package's NAMESPACE exports the name and has `importFrom(origin, name)` for
  *    a local `origin` that defines the name exactly once, the site is recorded against
- *    that definition (one hop). Anything else drops the site: a name not exported,
- *    no `importFrom`, an external or multiply-defining origin, or `:::`;
+ *    that definition. An `origin` that defines no `name` is followed in turn when it
+ *    exports and re-exports the name itself, through at most `MAX_REEXPORT_HOPS` hops and
+ *    never through a package already visited. Anything else drops the site: a name not
+ *    exported, no `importFrom`, an external or multiply-defining origin, a cycle, a chain
+ *    that ends in an external package or a package without the name, or `:::`;
  *  - `unknown` locality (discovery truncated, or no config): the site is dropped.
  *
  * Invariant: after this pass no qualified call site survives without a recorded
@@ -106,6 +109,9 @@ function pruneAmbiguousDottedCalls(files: ParsedFile[]): void {
       files[i] = Object.freeze({ ...file, referenceSites: Object.freeze(kept) });
   }
 }
+
+/** Longest re-export chain `pkg::name` follows; a longer one gets no edge, like a cycle. */
+const MAX_REEXPORT_HOPS = 8;
 
 /** Whether a qualifier's package is a package of the analysed repo. */
 export type RQualifierLocality = 'local' | 'external' | 'unknown';
@@ -367,15 +373,28 @@ export function populateRQualifiedCalls(
         ? found[0]
         : undefined;
     }
-    // No definition: only a `::` re-export (`export(name)` + `importFrom(origin, name)`) resolves.
-    const pkgDir = cfg?.packages.get(pkg);
-    if (internal || cfg === null || pkgDir === undefined) return undefined;
-    if (rPackageSymbolVisibility(cfg, pkgDir, symbol) !== 'public') return undefined;
-    if (cfg.namespaceInfoByPackageDir.get(pkgDir)?.hasNamespaceFile !== true) return undefined;
-    const origin = rReexportOrigin(cfg, pkgDir, pkg, symbol);
-    if (origin === undefined || localityOf(origin) !== 'local') return undefined;
-    const originDefs = definitionsOf(origin).get(symbol) ?? [];
-    return originDefs.length === 1 ? originDefs[0] : undefined;
+    // No definition: only a `::` re-export (`export(name)` + `importFrom(origin, name)`)
+    // resolves, followed through further local packages that re-export it in turn.
+    if (internal || cfg === null) return undefined;
+    const visited = new Set<string>([pkg]);
+    let current = pkg;
+    for (let hop = 0; hop < MAX_REEXPORT_HOPS; hop++) {
+      const currentDir = cfg.packages.get(current);
+      if (currentDir === undefined) return undefined;
+      if (rPackageSymbolVisibility(cfg, currentDir, symbol) !== 'public') return undefined;
+      if (cfg.namespaceInfoByPackageDir.get(currentDir)?.hasNamespaceFile !== true)
+        return undefined;
+      const origin = rReexportOrigin(cfg, currentDir, current, symbol);
+      if (origin === undefined || visited.has(origin) || localityOf(origin) !== 'local') {
+        return undefined;
+      }
+      const originDefs = definitionsOf(origin).get(symbol) ?? [];
+      if (originDefs.length === 1) return originDefs[0];
+      if (originDefs.length >= 2) return undefined;
+      visited.add(origin);
+      current = origin;
+    }
+    return undefined;
   }
 }
 

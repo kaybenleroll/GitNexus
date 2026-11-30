@@ -1,0 +1,2 @@
+importFrom(pkge, fmt)
+export(fmt)
