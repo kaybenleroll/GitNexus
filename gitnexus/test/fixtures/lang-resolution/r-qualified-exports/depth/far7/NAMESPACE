@@ -1,0 +1,2 @@
+export(fmt)
+importFrom(far8,fmt)

@@ -6,7 +6,9 @@
  *     `unr` (a conditional `export`, so its export list is unreadable), `oth` and `imp`;
  *   - `root/`: a root-level package (DESCRIPTION at the repository root) with a nested one;
  *   - `nested/`: a package inside a package;
- *   - `decoy/`: the caller defines its own `fmt` and qualifies calls to other packages' `fmt`.
+ *   - `decoy/`: the caller defines its own `fmt` and qualifies calls to other packages' `fmt`;
+ *   - `chain/`: re-exports through several packages, a cycle, and chains that end in nothing;
+ *   - `depth/`: re-export chains of exactly eight and of nine hops (the cap on following them).
  *
  * The rules under test (docs/languages/r-provider.md):
  *   - `pkg::name()` binds a definition only when `pkg` exports it (or the caller is inside
@@ -252,12 +254,77 @@ describe('R exports: qualified decoy ladder (decoy)', () => {
     expect(summaries(result, 'l_external', F)).toEqual([]);
   });
 
-  it('R-04 the dropped qualified sites (external, duplicate origin, external origin, two hops) record no outcome', () => {
+  it('R-04 the dropped qualified sites (external, duplicate origin, external origin) record no outcome', () => {
     expect(outcomeKinds(result, F)).toEqual([]);
   });
 
-  it('R-11 a re-export of a re-export (two hops): no edge, one hop only', () => {
+  it('R-11 a re-export of a re-export (two hops): edge to the defining origin, never the caller fmt', () => {
     // pkgh re-exports fmt from pkga, which itself only re-exports it from other.
-    expect(summaries(result, 'l_two_hop', F)).toEqual([]);
+    expect(summaries(result, 'l_two_hop', F)).toEqual(['fmt:other/R/o.R:import-resolved:0.85']);
+  });
+});
+
+describe('R exports: re-export chains (chain)', () => {
+  let result: PipelineResult;
+  beforeAll(async () => {
+    result = await run('chain');
+  }, 120000);
+
+  const F = 'scripts/s.R';
+  const ORIGIN = 'fmt:origin/R/origin.R:import-resolved:0.85';
+
+  it('one hop: edge to the origin (control)', () => {
+    expect(summaries(result, 'c_one_hop', F)).toEqual([ORIGIN]);
+  });
+
+  it('two hops: edge to the defining function, never the caller fmt', () => {
+    expect(summaries(result, 'c_two_hop', F)).toEqual([ORIGIN]);
+  });
+
+  it('three hops: edge to the defining function', () => {
+    expect(summaries(result, 'c_three_hop', F)).toEqual([ORIGIN]);
+  });
+
+  it('a cycle (cycx re-exports g from cycy and back) terminates with no edge', () => {
+    expect(summaries(result, 'c_cycle', F)).toEqual([]);
+  });
+
+  it('a chain that ends in an external package: no edge', () => {
+    expect(summaries(result, 'c_external_end', F)).toEqual([]);
+  });
+
+  it('a chain that ends in a package defining the name twice: no edge', () => {
+    expect(summaries(result, 'c_duplicate_end', F)).toEqual([]);
+  });
+
+  it('a chain through a package that does not export the name: no edge', () => {
+    expect(summaries(result, 'c_unexported_hop', F)).toEqual([]);
+  });
+
+  it('pkg:::name through a chain: no edge (an internal call needs a definition)', () => {
+    expect(summaries(result, 'c_internal', F)).toEqual([]);
+  });
+
+  it('the dropped chain sites record no outcome', () => {
+    expect(outcomeKinds(result, F)).toEqual([]);
+  });
+});
+
+describe('R exports: the re-export hop cap (depth)', () => {
+  let result: PipelineResult;
+  beforeAll(async () => {
+    result = await run('depth');
+  }, 120000);
+
+  const F = 'scripts/s.R';
+
+  it('a chain of exactly eight re-exports: edge to the defining function', () => {
+    expect(summaries(result, 'd_eight_hops', F)).toEqual([
+      'fmt:hop9/R/hop9.R:import-resolved:0.85',
+    ]);
+  });
+
+  it('a chain of nine re-exports: past the cap, no edge', () => {
+    expect(summaries(result, 'd_nine_hops', F)).toEqual([]);
   });
 });
