@@ -421,7 +421,7 @@ export function reportRDiscoveryGaps(config: RPackageConfig): void {
       `The walk that registers packages reads to depth ${MAX_DISCOVERY_DEPTH} and at most ` +
       `${MAX_DISCOVERY_DIRS} directories; a package it does not register is treated as unknown, ` +
       `so its NAMESPACE exports and importFrom() bindings are not read and a pkg::name() call ` +
-      `that names a package not found gets no edge`,
+      `that names a package not found keeps at most a 0.5 name guess`,
   );
 }
 

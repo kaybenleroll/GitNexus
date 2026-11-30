@@ -9,6 +9,7 @@ import type { RPackageConfig } from '../../../../src/core/ingestion/languages/r/
 import { rQualifiedDefinitionCount } from '../../../../src/core/ingestion/languages/r/namespace-imports.js';
 import {
   populateRQualifiedCalls,
+  rQualifiedDropCounts,
   resolveRQualifiedFreeCall,
 } from '../../../../src/core/ingestion/languages/r/qualified-call.js';
 
@@ -44,7 +45,7 @@ function callerFile(filePath: string): ParsedFile {
 }
 
 describe('populateRQualifiedCalls: <name>/R/ ownership', () => {
-  it('drops a qualified call when two directories declare the package', () => {
+  it('keeps a qualified call as a name guess, with no target, when two directories declare the package', () => {
     const cfg: RPackageConfig = {
       packages: new Map([['foo', 'a']]),
       packageDirs: new Set(['a', 'b']),
@@ -53,7 +54,11 @@ describe('populateRQualifiedCalls: <name>/R/ ownership', () => {
     };
     const files = [definingFile('a/R/helper.R'), callerFile('scripts/use.R')];
     populateRQualifiedCalls(files, { resolutionConfig: cfg });
-    expect(files[1].referenceSites).toEqual([]);
+    // The package's identity is uncertain (unknown locality): the site is kept for the 0.5 name
+    // guess, with no recorded target, since nothing proves which directory is meant.
+    expect(files[1].referenceSites).toHaveLength(1);
+    expect(resolveRQualifiedFreeCall(callSite, files[1])).toBeUndefined();
+    expect(rQualifiedDropCounts().keptUnknownLocality).toBe(1);
   });
 
   it('binds `foo::helper` to the undiscovered foo/R/ package, not to a discovered package in a directory named foo', () => {

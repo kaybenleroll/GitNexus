@@ -234,8 +234,8 @@ describe('R qualified calls: unusual DESCRIPTION files under truncated discovery
   const F = 'caller/R/calls.R';
 
   // Discovery is truncated (a package sits below the depth limit), so a qualifier discovery has
-  // not registered has unknown locality and its site is dropped: no qualified site reaches a
-  // name guess. The cases below pin which edges survive and which sites go.
+  // not registered has unknown locality. Its site is kept for the 0.5 name guess unless a
+  // candidate provably belongs to a different package or the caller's own scope claims the name.
   it('keeps the edge for a package whose DESCRIPTION has no Package field (named by its R/ directory)', () => {
     expect(summaries(result, 'nofield_user', F)).toEqual([
       'nofield_fn:nofield/R/nf.R:import-resolved:0.85',
@@ -258,17 +258,36 @@ describe('R qualified calls: unusual DESCRIPTION files under truncated discovery
   });
 
   it('gives no edge to a candidate whose nearest DESCRIPTION names a different package', () => {
-    // `inner_fn` lives under outer/ but its nearest DESCRIPTION names innerpkg; the same-file
-    // decoy `inner_fn` is not reached either.
+    // `inner_fn` lives under outer/ but its nearest DESCRIPTION names innerpkg, not outerpkg.
     expect(summaries(result, 'wrong_package_user', F)).toEqual([]);
   });
 
-  it('gives no edge to a loose script of no package', () => {
-    expect(summaries(result, 'loose_script_user', F)).toEqual([]);
+  it('vetoes the name guess for an unregistered qualifier when the candidate sits under another package', () => {
+    // `ghostpkg` is unknown; `inner_fn`'s nearest DESCRIPTION names innerpkg, so it cannot be ghostpkg's.
+    expect(summaries(result, 'veto_user', F)).toEqual([]);
   });
 
-  it('still drops a package that discovery cannot see', () => {
+  it('keeps a lower-confidence edge to a loose script of no package', () => {
+    // No DESCRIPTION governs the script, so `loosepkg` may be a package discovery never saw:
+    // a name guess (0.5), not the proven 0.85 edge.
+    expect(summaries(result, 'loose_script_user', F)).toEqual([
+      'loose_fn:scripts/loose.R:global-name-fallback:0.5',
+    ]);
+  });
+
+  it('gives no edge when two loose scripts define the name (ambiguous guess)', () => {
+    expect(summaries(result, 'duplicate_user', F)).toEqual([]);
+  });
+
+  it("gives no edge when the caller's own scope claims the bare name (lexical decoy)", () => {
     expect(summaries(result, 'invisible_user', F)).toEqual([]);
+  });
+
+  it('gives no edge to a local decoy when a loose script is the only top-level definition', () => {
+    // `shadow_fn` is bound inside the caller and defined once in a loose script, so the name
+    // guess is unambiguous. Without the caller-claims veto the lexical tiers bind the local
+    // decoy (a `local-call` edge at 0.85) that the qualifier rules out.
+    expect(summaries(result, 'shadow_user', F)).toEqual([]);
   });
 });
 
@@ -325,8 +344,11 @@ describe('R qualified calls: no package found and discovery truncated (r-no-desc
   }, 60000);
 
   // Zero packages found, but a skipped subtree hides one, so the qualifier is not provably
-  // external: its locality is unknown and the site is dropped (the name guess is gone).
-  it('drops the site instead of guessing a name while discovery is truncated', () => {
-    expect(summaries(result, 'run_ext', 'R/b.R')).toEqual([]);
+  // external: its locality is unknown. No DESCRIPTION governs the candidate, so nothing shows it
+  // is another package's: the site keeps a lower-confidence name guess (0.5), not a proven edge.
+  it('keeps the name guess at 0.5 while discovery is truncated and no package claims the candidate', () => {
+    expect(summaries(result, 'run_ext', 'R/b.R')).toEqual([
+      'filter:R/a.R:global-name-fallback:0.5',
+    ]);
   });
 });
