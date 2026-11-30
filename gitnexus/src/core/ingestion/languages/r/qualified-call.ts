@@ -38,6 +38,11 @@
  *    that ends in an external package or a package without the name, or `:::`;
  *  - `unknown` locality (discovery truncated, or no config): the site is dropped.
  *
+ * Every dropped site is counted by reason ({@link rQualifiedDropCounts}); the counter is R-owned
+ * and no resolution outcome is recorded for a dropped site (a dropped site has no precise target
+ * for a shared reason to describe). `GITNEXUS_DEBUG_R_QUALIFIED_DROPS=1` prints one summary line
+ * per pass.
+ *
  * Invariant: after this pass no qualified call site survives without a recorded
  * precise target. The free-call fallback never reads `rawQualifiedName` between its
  * explicit-path hook and the scope-chain walk, so a kept site without a target would
@@ -53,6 +58,7 @@
  */
 
 import type { ParsedFile, ReferenceSite, SymbolDefinition } from 'gitnexus-shared';
+import { createLogger } from '../../../logger.js';
 import { rBuildSymbolVisibilityMemo, type RPackageConfig } from './package-config.js';
 import { rBareName } from './bare-name.js';
 import {
@@ -210,6 +216,85 @@ export function rQualifierLocality(
  */
 let preciseBySite: Map<string, SymbolDefinition> = new Map();
 
+/** Why {@link populateRQualifiedCalls} dropped a qualified site. */
+export type RQualifiedDropReason =
+  /** The package is certainly not a package of the repository (discovery completed). */
+  | 'external'
+  /** Discovery was cut short, or package identity is uncertain: locality cannot be decided. */
+  | 'unknown-locality'
+  /** The named package (or a re-export origin) defines the name more than once. */
+  | 'duplicate-definition'
+  /** A `::` to a name the package does not provably export, from outside its tree. */
+  | 'not-exported'
+  /** The local package defines no such name and no re-export chain reaches one. */
+  | 'no-definition';
+
+/** The qualified sites dropped by the last pass, in total and by reason. */
+export interface RQualifiedDropCounts {
+  readonly total: number;
+  readonly byReason: Readonly<Record<RQualifiedDropReason, number>>;
+}
+
+const DROP_REASONS: readonly RQualifiedDropReason[] = [
+  'external',
+  'unknown-locality',
+  'duplicate-definition',
+  'not-exported',
+  'no-definition',
+];
+
+const emptyDropTally = (): Record<RQualifiedDropReason, number> => ({
+  external: 0,
+  'unknown-locality': 0,
+  'duplicate-definition': 0,
+  'not-exported': 0,
+  'no-definition': 0,
+});
+
+/** Module state like {@link preciseBySite}: replaced by every {@link populateRQualifiedCalls} call. */
+let dropTally: Record<RQualifiedDropReason, number> = emptyDropTally();
+
+/**
+ * The qualified call sites the last {@link populateRQualifiedCalls} pass dropped, by reason. A
+ * dropped site records no resolution outcome, so this is the only count of them. A snapshot: it
+ * is replaced, not accumulated, by the next pass.
+ */
+export function rQualifiedDropCounts(): RQualifiedDropCounts {
+  const byReason = Object.freeze({ ...dropTally });
+  let total = 0;
+  for (const reason of DROP_REASONS) total += byReason[reason];
+  return Object.freeze({ total, byReason });
+}
+
+/** One line for the debug log: the total and the non-zero reasons. */
+export function formatRQualifiedDropCounts(counts: RQualifiedDropCounts): string {
+  const parts = DROP_REASONS.filter((reason) => counts.byReason[reason] > 0).map(
+    (reason) => `${reason} ${counts.byReason[reason]}`,
+  );
+  const unit = counts.total === 1 ? 'site' : 'sites';
+  return `r qualified calls: ${counts.total} ${unit} dropped${parts.length > 0 ? ` (${parts.join(', ')})` : ''}`;
+}
+
+/** Where {@link logRQualifiedDrops} writes: the part of a logger it needs. */
+export interface RQualifiedDropSink {
+  isLevelEnabled(level: 'debug'): boolean;
+  debug(message: string): void;
+}
+
+// Built on first use, like the receiver-drop diagnostic: `createLogger` is eager.
+let dropLogger: ReturnType<typeof createLogger> | undefined;
+const defaultDropSink = (): RQualifiedDropSink =>
+  (dropLogger ??= createLogger('r-qualified-drops', {
+    debugEnvVar: 'GITNEXUS_DEBUG_R_QUALIFIED_DROPS',
+  }));
+
+/** Write the summary of the last pass to `sink` (the opt-in debug logger by default) when any site was dropped. */
+export function logRQualifiedDrops(sink: RQualifiedDropSink = defaultDropSink()): void {
+  if (!sink.isLevelEnabled('debug')) return;
+  const counts = rQualifiedDropCounts();
+  if (counts.total > 0) sink.debug(formatRQualifiedDropCounts(counts));
+}
+
 const siteKey = (filePath: string, atRange: { startLine: number; startCol: number }): string =>
   `${filePath}:${atRange.startLine}:${atRange.startCol}`;
 
@@ -257,6 +342,7 @@ export function populateRQualifiedCalls(
   ctx: { readonly resolutionConfig?: unknown },
 ): void {
   preciseBySite = new Map();
+  dropTally = emptyDropTally();
   pruneAmbiguousDottedCalls(parsedFiles);
   const cfg = (ctx.resolutionConfig as RPackageConfig | null | undefined) ?? null;
   if (cfg !== null) {
@@ -320,23 +406,30 @@ export function populateRQualifiedCalls(
         continue;
       }
       const pkg = parseRQualifier(site.rawQualifiedName);
-      const target =
-        pkg === undefined || localityOf(pkg) !== 'local'
-          ? undefined
-          : resolveLocalQualifiedSite(
-              pkg,
-              rBareName(site.name),
-              parseRQualifierOperator(site.rawQualifiedName) === ':::',
-              parsed.filePath,
-            );
-      if (target === undefined) continue;
-      preciseBySite.set(siteKey(parsed.filePath, site.atRange), target);
+      const locality = pkg === undefined ? 'unknown' : localityOf(pkg);
+      if (pkg === undefined || locality !== 'local') {
+        dropTally[locality === 'external' ? 'external' : 'unknown-locality']++;
+        continue;
+      }
+      const decision = resolveLocalQualifiedSite(
+        pkg,
+        rBareName(site.name),
+        parseRQualifierOperator(site.rawQualifiedName) === ':::',
+        parsed.filePath,
+      );
+      if (typeof decision === 'string') {
+        dropTally[decision]++;
+        continue;
+      }
+      preciseBySite.set(siteKey(parsed.filePath, site.atRange), decision);
       kept.push(site);
     }
     if (kept.length !== parsed.referenceSites.length) {
       parsedFiles[i] = Object.freeze({ ...parsed, referenceSites: Object.freeze(kept) });
     }
   }
+
+  logRQualifiedDrops();
 
   if (cfg !== null) {
     rRecordQualifiedDefinitionCounts(
@@ -351,19 +444,19 @@ export function populateRQualifiedCalls(
   }
 
   /**
-   * The definition `pkg::symbol` (or `pkg:::symbol`) reaches from `callerPath`, or `undefined`
-   * when the site must be dropped: no definition and no resolvable re-export, several
-   * definitions, or a `::` to a name the package does not make public that the caller, outside
-   * the package's tree, cannot reach.
+   * The definition `pkg::symbol` (or `pkg:::symbol`) reaches from `callerPath`, or the reason
+   * the site must be dropped: no definition and no resolvable re-export, several definitions, or
+   * a `::` to a name the package does not make public that the caller, outside the package's
+   * tree, cannot reach.
    */
   function resolveLocalQualifiedSite(
     pkg: string,
     symbol: string,
     internal: boolean,
     callerPath: string,
-  ): SymbolDefinition | undefined {
+  ): SymbolDefinition | RQualifiedDropReason {
     const found = definitionsOf(pkg).get(symbol) ?? [];
-    if (found.length >= 2) return undefined;
+    if (found.length >= 2) return 'duplicate-definition';
     if (found.length === 1) {
       if (internal) return found[0];
       const visibility = rSymbolVisibility(cfg, found[0].filePath, symbol);
@@ -371,30 +464,30 @@ export function populateRQualifiedCalls(
       const owner = rOwningPackageDir(found[0].filePath, cfg);
       return owner !== undefined && rEnclosingPackageDir(callerPath, cfg) === owner
         ? found[0]
-        : undefined;
+        : 'not-exported';
     }
     // No definition: only a `::` re-export (`export(name)` + `importFrom(origin, name)`)
     // resolves, followed through further local packages that re-export it in turn.
-    if (internal || cfg === null) return undefined;
+    if (internal || cfg === null) return 'no-definition';
     const visited = new Set<string>([pkg]);
     let current = pkg;
     for (let hop = 0; hop < MAX_REEXPORT_HOPS; hop++) {
       const currentDir = cfg.packages.get(current);
-      if (currentDir === undefined) return undefined;
-      if (rPackageSymbolVisibility(cfg, currentDir, symbol) !== 'public') return undefined;
+      if (currentDir === undefined) return 'no-definition';
+      if (rPackageSymbolVisibility(cfg, currentDir, symbol) !== 'public') return 'no-definition';
       if (cfg.namespaceInfoByPackageDir.get(currentDir)?.hasNamespaceFile !== true)
-        return undefined;
+        return 'no-definition';
       const origin = rReexportOrigin(cfg, currentDir, current, symbol);
       if (origin === undefined || visited.has(origin) || localityOf(origin) !== 'local') {
-        return undefined;
+        return 'no-definition';
       }
       const originDefs = definitionsOf(origin).get(symbol) ?? [];
       if (originDefs.length === 1) return originDefs[0];
-      if (originDefs.length >= 2) return undefined;
+      if (originDefs.length >= 2) return 'duplicate-definition';
       visited.add(origin);
       current = origin;
     }
-    return undefined;
+    return 'no-definition';
   }
 }
 
