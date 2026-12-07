@@ -874,11 +874,37 @@ const CALLABLE_PREFIX_BOUNDARY_TYPES: ReadonlySet<string> = new Set<string>([
 const shouldObjectOwnerQualifyCallable = (label: NodeLabel): boolean =>
   label === 'Function' || label === 'Method';
 
+/**
+ * Labels of class members. They are owned by their class, never by a local scope that merely
+ * encloses the class, so the provider's `isLocalScopeBody` stop is not consulted for them.
+ */
+const isClassMemberLabel = (label: NodeLabel | undefined): boolean =>
+  label === 'Method' || label === 'Constructor' || label === 'Property' || label === 'Static';
+
 const enclosingCallablePrefix = (
   node: SyntaxNode,
   filePath: string,
   provider: LanguageProvider,
+  label?: NodeLabel,
 ): string | undefined => {
+  // A provider may name bodies that open a local scope without being callables (R's
+  // `test_that(...)` braces). The NEAREST such body or callable body wins, and block names
+  // compose with the enclosing scope's prefix. Without the hook this branch never runs and the
+  // result is the plain callable walk below.
+  const localScopeBody = provider.isLocalScopeBody;
+  if (localScopeBody !== undefined && !isClassMemberLabel(label)) {
+    for (let current = node.parent; current !== null; current = current.parent) {
+      if (CALLABLE_PREFIX_BOUNDARY_TYPES.has(current.type)) break;
+      if (LOCAL_SCOPE_BODY_NODE_TYPES.has(current.type)) {
+        return callableOwnQualifiedName(current, filePath, provider);
+      }
+      const scopeName = localScopeBody(current);
+      if (scopeName !== undefined) {
+        const outer = enclosingCallablePrefix(current, filePath, provider, label);
+        return outer === undefined ? scopeName : `${outer}.${scopeName}`;
+      }
+    }
+  }
   // Boundary on class-likes: a method's owner is its CLASS, not whatever
   // function that class happens to sit inside. `CLASS_CONTAINER_TYPES` alone is
   // NOT enough for that — it lists only DECLARATION nodes, and an anonymous or
@@ -950,7 +976,7 @@ const callableOwnQualifiedName = (
     if (override !== null) finalLabel = override;
   }
 
-  const prefix = enclosingCallablePrefix(fnNode, filePath, provider);
+  const prefix = enclosingCallablePrefix(fnNode, filePath, provider, finalLabel);
   const classInfo =
     prefix === undefined ? cachedFindEnclosingClassInfo(fnNode, filePath, provider) : null;
   const detachedOwner =
@@ -1039,7 +1065,7 @@ const enclosingFunctionIdAt = (
       // wins over the class/receiver owner: a closure inside a method belongs
       // to the METHOD, not directly to the class, and a Go receiver method can
       // never itself be nested inside another callable.
-      const nestedPrefix = enclosingCallablePrefix(current, filePath, provider);
+      const nestedPrefix = enclosingCallablePrefix(current, filePath, provider, finalLabel);
       const detachedOwnerName =
         nestedPrefix === undefined && classInfo === null
           ? detachedMemberOwner(provider, current)
@@ -1152,6 +1178,7 @@ const enclosingFunctionIdAt = (
         current.previousSibling ?? current,
         filePath,
         provider,
+        finalLabel,
       );
       const customOwner = nestedPrefix2 ?? memberOwnerName(classInfo);
       const qualifiedName = customOwner
@@ -2515,7 +2542,7 @@ const processFileGroupFiles = (
         ) !== null;
       const nestedCallablePrefix =
         isPositionQualifiedLocalLabel(nodeLabel) && definitionNode && !isParameterScopedMember
-          ? enclosingCallablePrefix(definitionNode, file.path, provider)
+          ? enclosingCallablePrefix(definitionNode, file.path, provider, nodeLabel)
           : undefined;
 
       const rustImplQualifiedName =

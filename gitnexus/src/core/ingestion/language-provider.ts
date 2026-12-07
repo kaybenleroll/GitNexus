@@ -566,6 +566,19 @@ interface LanguageProviderConfig {
     ancestorNode: SyntaxNode,
   ) => { funcName: string; label: NodeLabel } | null;
 
+  /**
+   * Name a body that opens a local scope for definitions without being a callable
+   * (R's `local({...})` and `test_that(desc, {...})` braces). A free definition
+   * inside such a body is keyed like a function-local one: its enclosing-scope
+   * prefix is the returned name (composed with the enclosing scope's own prefix)
+   * and its id carries its source position, so two same-named definitions in
+   * sibling bodies stay distinct nodes. Class members (Method, Constructor,
+   * Property, Static) never take this prefix: their owner stays the class.
+   * Return the bare prefix name when `node` is such a body, `undefined` otherwise.
+   * Default: undefined (callable bodies are the only local scopes).
+   */
+  readonly isLocalScopeBody?: (node: SyntaxNode) => string | undefined;
+
   /** Free functions have distinct graph identities for each callable signature. */
   readonly overloadsFreeFunctions?: boolean;
 

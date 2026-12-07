@@ -35,3 +35,12 @@ export function blockScopeCallName(node: Parser.SyntaxNode): string | undefined 
   if (callee?.type !== 'identifier') return undefined;
   return BLOCK_SCOPE_CALL_NAMES.has(callee.text) ? callee.text : undefined;
 }
+
+/**
+ * The `isLocalScopeBody` provider hook: the bare call name when `node` is the braces of a block
+ * scope. Definitions inside take it as their id prefix (`test_that.f@6:2`), so same-named
+ * definitions of sibling blocks stay distinct nodes.
+ */
+export function rLocalScopeBody(node: Parser.SyntaxNode): string | undefined {
+  return blockScopeCallName(node);
+}

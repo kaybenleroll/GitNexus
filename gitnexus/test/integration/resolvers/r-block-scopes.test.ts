@@ -39,7 +39,8 @@ const GUESS = 'global-name-fallback:0.5';
 /** Every CALLS edge of the repository, by source node id: `targetId:reason:confidence`. */
 const EXPECTED: Readonly<Record<string, readonly string[]>> = {
   // Block "a" calls its own stub (same block); block "b" reaches nothing (limit, see header).
-  [`File:${T}/test-a.R`]: [`Function:${T}/test-a.R:mockme:local-call:0.85`],
+  // A block-local definition is keyed by the call name and its position, like a function local.
+  [`File:${T}/test-a.R`]: [`Function:${T}/test-a.R:test_that.mockme@1:2:local-call:0.85`],
   // (limit) block "b" of test-c.R calls `stubonly()`: no edge, neither to block "a"'s stub nor
   // to R/real.R.
   [`File:${T}/test-c.R`]: [],

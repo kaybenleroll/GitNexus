@@ -28,6 +28,7 @@ import {
 import { isRNonNamingArgumentCapture } from './r/naming-argument.js';
 import { createRCfgVisitor } from '../cfg/visitors/r.js';
 import { rRenameProvider } from './r/rename.js';
+import { rLocalScopeBody } from './r/block-scope.js';
 
 const R_BUILT_INS: ReadonlySet<string> = new Set([
   // Base R
@@ -197,6 +198,8 @@ export const rProvider = defineLanguage({
   // Where the R6 private members are (`self$m()` never reaches one), carried to the main thread.
   collectCaptureSideChannel: collectRCaptureSideChannel,
   scopeOwnsReceivers: rScopeOwnsReceivers,
+  // `local()`/`test_that()` braces are local scopes: their definitions get position-keyed ids.
+  isLocalScopeBody: rLocalScopeBody,
   interpretImport: interpretRImport,
   interpretTypeBinding: interpretRTypeBinding,
   postParse: rPostParse,
