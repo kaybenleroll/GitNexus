@@ -9,6 +9,7 @@ import type {
 import { rStringValue } from './export-pattern.js';
 import { rBareName } from './bare-name.js';
 import { rPositionalMemberFormal } from './naming-argument.js';
+import { isBlockScopeBody } from './block-scope.js';
 import { assignmentTarget, isCallee, rBoundName, rLexicalAssignedNames } from './assignment.js';
 import { rOwningPackageDir, rRDirPrefix } from './namespace-imports.js';
 import {
@@ -320,20 +321,6 @@ function callsOf(root: Parser.SyntaxNode, name: string): Parser.SyntaxNode[] {
       calls.push(node);
   }
   return calls;
-}
-
-/** Calls whose braces get a block scope of their own (the `@scope.block` patterns of query.ts). */
-const BLOCK_SCOPE_CALLS = /^(local|test_that|describe|it|with|within)$/;
-
-/** Whether `node` is the braces of a block scope: `local({...})`, `test_that(desc, {...})`, ... */
-function isBlockScopeBody(node: Parser.SyntaxNode): boolean {
-  if (node.type !== 'braced_expression' || node.parent?.type !== 'argument') return false;
-  if (node.parent.childForFieldName('value')?.id !== node.id) return false;
-  const call = node.parent.parent?.parent;
-  if (call?.type !== 'call') return false;
-  let callee = call.childForFieldName('function');
-  if (callee?.type === 'namespace_operator') callee = callee.childForFieldName('rhs');
-  return callee?.type === 'identifier' && BLOCK_SCOPE_CALLS.test(callee.text);
 }
 
 /**

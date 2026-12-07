@@ -137,6 +137,7 @@ export const R_SCOPE_QUERY = `
 ;; definition inside binds in the block, not in the module or the enclosing function, so it is
 ;; reachable from those braces only. \`withr::with_*()\` and \`suppressWarnings({...})\` evaluate
 ;; their braces in the caller's frame and get no scope. Bare or \`pkg::\`-qualified.
+;; The call-name list below must equal R_BLOCK_SCOPE_CALLS (block-scope.ts); a unit test checks it.
 (call
   function: (identifier) @_blkfn
   (#match? @_blkfn "^(local|test_that|describe|it|with|within)$")
