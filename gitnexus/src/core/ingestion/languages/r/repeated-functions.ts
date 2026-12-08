@@ -1,4 +1,7 @@
-import type { ParsedFile, Scope, SymbolDefinition } from 'gitnexus-shared';
+import type { ParsedFile, ReferenceSite, Scope, ScopeId, SymbolDefinition } from 'gitnexus-shared';
+import type { UnqualifiedCallResolution } from '../../scope-resolution/contract/scope-resolver.js';
+import type { ScopeResolutionIndexes } from '../../model/scope-resolution-indexes.js';
+import { findAllCallableBindingsInScope } from '../../scope-resolution/scope/walkers.js';
 
 /**
  * The top-level functions a file defines more than once, read from one place.
@@ -113,4 +116,96 @@ export function isLaterRepeatedFunctionAt(
     }
   }
   return false;
+}
+
+const shadowedByModuleScope = new WeakMap<Scope, ReadonlySet<string>>();
+
+/**
+ * The node ids of the top-level function definitions of `moduleScope` that a later definition of
+ * the same name in the same file replaces: every definition of a repeated name except the last.
+ */
+export function shadowedRepeatedFunctionIds(moduleScope: Scope): ReadonlySet<string> {
+  const cached = shadowedByModuleScope.get(moduleScope);
+  if (cached !== undefined) return cached;
+  const ids = new Set<string>();
+  for (const defs of moduleFunctionDefsByName(moduleScope).values()) {
+    for (let i = 0; i < defs.length - 1; i++) ids.add(defs[i].nodeId);
+  }
+  shadowedByModuleScope.set(moduleScope, ids);
+  return ids;
+}
+
+/**
+ * The `isCallableVisibleFromCaller` clause for repeated functions: false for a top-level function
+ * a later same-file definition of its name replaces, so the cross-file name guess is left with the
+ * last definition. Fails open (visible) when no scope data is available.
+ */
+export function isShadowedRepeatedFunction(
+  candidate: SymbolDefinition,
+  scopes: ScopeResolutionIndexes | undefined,
+): boolean {
+  if (scopes === undefined || candidate.type !== 'Function' || candidate.ownerId !== undefined) {
+    return false;
+  }
+  const moduleId = scopes.moduleScopes.get(candidate.filePath);
+  const moduleScope = moduleId === undefined ? undefined : scopes.scopeTree.getScope(moduleId);
+  return (
+    moduleScope !== undefined && shadowedRepeatedFunctionIds(moduleScope).has(candidate.nodeId)
+  );
+}
+
+function rangeStartsBefore(
+  a: { readonly startLine: number; readonly startCol: number },
+  b: { readonly startLine: number; readonly startCol: number },
+): boolean {
+  return a.startLine < b.startLine || (a.startLine === b.startLine && a.startCol < b.startCol);
+}
+
+/**
+ * The `resolveUnqualifiedCall` hook for a free call of a name its file defines at top level more
+ * than once. R rebinds the name at run time, so the definition a call reaches depends on when it
+ * runs: a call inside any function body runs later than every top-level definition and reaches
+ * the LAST one in file order; a call at top level (including braces such as `local()` and
+ * `test_that()`) reaches the nearest definition that precedes it, and a call before the first
+ * definition reaches the first. Returns `undefined` (the shared lookup decides) for names defined
+ * once and whenever a nearer scope binds the name.
+ */
+export function resolveRepeatedFunctionCall(
+  site: ReferenceSite,
+  scopes: ScopeResolutionIndexes,
+): UnqualifiedCallResolution | undefined {
+  const start = site.atRange;
+  if (start === undefined) return undefined;
+  let moduleScope: Scope | undefined;
+  let insideFunction = false;
+  for (
+    let scope = scopes.scopeTree.getScope(site.inScope);
+    scope !== undefined;
+    scope = scope.parent === null ? undefined : scopes.scopeTree.getScope(scope.parent)
+  ) {
+    if (scope.kind === 'Module') {
+      moduleScope = scope;
+      break;
+    }
+    if (scope.kind === 'Function') insideFunction = true;
+  }
+  if (moduleScope === undefined) return undefined;
+  const byName = moduleFunctionDefsByName(moduleScope);
+  const group = byName.get(site.name) ?? byName.get(`\`${site.name}\``);
+  if (group === undefined || group.length < 2) return undefined;
+  const visible = findAllCallableBindingsInScope(site.inScope as ScopeId, site.name, scopes, {
+    position: start,
+    purpose: 'value',
+    callee: true,
+  });
+  const groupIds = new Set(group.map((def) => def.nodeId));
+  if (visible.length < 2 || !visible.every((def) => groupIds.has(def.nodeId))) return undefined;
+  if (insideFunction) return { kind: 'resolved', definition: group[group.length - 1] };
+  let chosen = group[0];
+  for (const def of group) {
+    const range = def.declarationRange;
+    if (range === undefined || !rangeStartsBefore(range, start)) break;
+    chosen = def;
+  }
+  return { kind: 'resolved', definition: chosen };
 }
