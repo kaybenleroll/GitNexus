@@ -1,0 +1,18 @@
+{
+  "language": "r",
+  "description": "Refuse to rename the later of several top-level definitions of one name in a file: each definition has its own node, but a call reaches whichever one has run, so renaming one would leave the others and their callers behind.",
+  "categories": ["duplicate-definition", "negative", "unchanged-on-error"],
+  "target": {
+    "name": "g",
+    "kind": "Function",
+    "file": "a.R",
+    "startLine": 10
+  },
+  "newName": "assist",
+  "expect": {
+    "status": "error",
+    "code": "ambiguous_reference",
+    "planningStatus": "blocked"
+  },
+  "edges": []
+}

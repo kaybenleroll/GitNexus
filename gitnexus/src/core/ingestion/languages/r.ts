@@ -29,6 +29,7 @@ import { isRNonNamingArgumentCapture } from './r/naming-argument.js';
 import { createRCfgVisitor } from '../cfg/visitors/r.js';
 import { rRenameProvider } from './r/rename.js';
 import { rLocalScopeBody } from './r/block-scope.js';
+import { isLaterRepeatedFunctionAt } from './r/repeated-functions.js';
 
 const R_BUILT_INS: ReadonlySet<string> = new Set([
   // Base R
@@ -200,6 +201,10 @@ export const rProvider = defineLanguage({
   scopeOwnsReceivers: rScopeOwnsReceivers,
   // `local()`/`test_that()` braces are local scopes: their definitions get position-keyed ids.
   isLocalScopeBody: rLocalScopeBody,
+  // A later definition of a name the file defines at top level more than once gets a
+  // position-keyed id (`g@10:0`); the first keeps the bare one.
+  positionQualifiesDefinition: ({ parsed, label, row, column }) =>
+    label === 'Function' && isLaterRepeatedFunctionAt(parsed, row, column),
   interpretImport: interpretRImport,
   interpretTypeBinding: interpretRTypeBinding,
   postParse: rPostParse,

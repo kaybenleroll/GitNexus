@@ -188,9 +188,11 @@ export function boundCallableStartRow(
  * is unique across every environment record it could belong to, without the
  * qualifier having to enumerate them. One rule, no conditionals, O(1).
  *
- * Applied ONLY to locals. Top-level functions and class methods keep their
- * bare/class-qualified ids, which is what keeps this off the symbols other
- * files, saved queries and stored references actually address.
+ * Applied to locals, and to the later definitions of a name that a language's
+ * `positionQualifiesDefinition` hook reports as repeated at the same level.
+ * Every other top-level function and class method keeps its bare/class-qualified
+ * id, which is what keeps this off the symbols other files, saved queries and
+ * stored references actually address.
  */
 export const positionQualifiedCallableName = (
   name: string,

@@ -313,8 +313,23 @@ export async function planGraphRename(
       def.namespacePrefix && !def.qualifiedName.startsWith(`${def.namespacePrefix}.`)
         ? `${def.namespacePrefix}.${def.qualifiedName}`
         : def.qualifiedName;
+    // A definition whose id carries its own source position (`name@row:col`, minted for a later
+    // definition of a name its file defines again at the same level) is the node `target` names
+    // by that qualified name plus the position, which the position join above already confirmed.
+    const range = def.declarationRange;
+    const positioned =
+      range === undefined
+        ? undefined
+        : nodeLookup.get(
+            qualifiedKey(
+              def.filePath,
+              targetNode.label,
+              `${qualifiedName}@${range.startLine - 1}:${range.startCol}`,
+            ),
+          );
     return (
-      nodeLookup.get(qualifiedKey(def.filePath, targetNode.label, qualifiedName)) === targetNode.id
+      nodeLookup.get(qualifiedKey(def.filePath, targetNode.label, qualifiedName)) ===
+        targetNode.id || positioned === targetNode.id
     );
   });
   if (targetDefs.length !== 1 || targetDefs[0]!.isSynthetic) {
