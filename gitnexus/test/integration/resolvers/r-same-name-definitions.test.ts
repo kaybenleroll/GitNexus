@@ -12,6 +12,12 @@
  * - Braces evaluated in the caller's frame (`suppressWarnings({...})`) get no scope, so their
  *   definitions count as top level and get a node each too.
  * - Every later definition's id suffix equals its node's own position.
+ * - Calls bind by run-time order: inside a function body (same file, another file, recursion) to
+ *   the LAST definition; at top level (also inside `local()`/`test_that()` braces) to the nearest
+ *   definition before the call, or the first when none precedes it. A name defined in both
+ *   branches of an `if`/`else` binds to the later one, leaving the earlier node without callers.
+ * - A block-local node of the same name in the file does not cost the repeated top-level
+ *   definition its calls.
  *
  * Fixture `r-same-name-definitions/`.
  */
