@@ -579,6 +579,25 @@ interface LanguageProviderConfig {
    */
   readonly isLocalScopeBody?: (node: SyntaxNode) => string | undefined;
 
+  /**
+   * Whether this definition's id carries its source position because its file defines the same
+   * name again at the same level: the first definition keeps the bare id, each later one is keyed
+   * `name@row:column`, so repeated definitions stay distinct nodes. Asked once per definition by
+   * the parse worker, only when the id would otherwise be the bare name.
+   *
+   * `parsed` is the file's scope data, `undefined` when scope extraction produced none or failed
+   * (answer `false` then: no repeats are known). `row` is the 0-based tree-sitter start row and
+   * `column` the 0-based start column of the definition, the position the node's own
+   * `startLine`/`startColumn` come from.
+   * Default: undefined (a definition keeps its bare id).
+   */
+  readonly positionQualifiesDefinition?: (ctx: {
+    readonly parsed: ParsedFile | undefined;
+    readonly label: NodeLabel;
+    readonly row: number;
+    readonly column: number;
+  }) => boolean;
+
   /** Free functions have distinct graph identities for each callable signature. */
   readonly overloadsFreeFunctions?: boolean;
 

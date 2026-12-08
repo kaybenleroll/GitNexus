@@ -2576,7 +2576,15 @@ const processFileGroupFiles = (
                     ? `${objectLiteralOwnerInfo.ownerName}.${nodeName}`
                     : isArrayContainedObjectCallable
                       ? positionQualifiedCallableName(nodeName, startPosition)
-                      : nodeName;
+                      : startPosition !== undefined &&
+                          provider.positionQualifiesDefinition?.({
+                            parsed: scopeExtractionFailed ? undefined : parsedFile,
+                            label: nodeLabel,
+                            row: startPosition.row,
+                            column: startPosition.column,
+                          }) === true
+                        ? positionQualifiedCallableName(nodeName, startPosition)
+                        : nodeName;
 
       // #2742: qualify by the enclosing `mod` chain, so two same-named items at
       // different module depths in one file are DISTINCT nodes. Without this,

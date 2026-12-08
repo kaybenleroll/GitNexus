@@ -6,12 +6,12 @@
  *   of a function body (`test_that.f@6:2`). Two `test_that()` blocks that each define `f` no
  *   longer share one node, so a call made by the second `f` is not attributed to the first.
  * - Class members (R6, S4) keep their owner-qualified ids inside block scopes.
- * - Same-name top-level definitions, and same-name classes in one file, still share the node of
- *   the FIRST definition (documented merge rule, `docs/languages/r-ingestion-gaps.md`).
- * - A block-local node of the same name in the file does not cost the repeated top-level
- *   definition its calls: they still reach its one node.
+ * - Same-name top-level functions get a node each: the first keeps the bare id (`g`), every later
+ *   one is keyed by its source position (`g@10:0`). Same-name classes in one file still share the
+ *   node of the FIRST definition (documented merge rule, `docs/languages/r-ingestion-gaps.md`).
  * - Braces evaluated in the caller's frame (`suppressWarnings({...})`) get no scope, so their
- *   definitions stay merged.
+ *   definitions count as top level and get a node each too.
+ * - Every later definition's id suffix equals its node's own position.
  *
  * Fixture `r-same-name-definitions/`.
  */
@@ -73,8 +73,10 @@ describe('R same-name definitions in block scopes', () => {
         // A block inside a function body composes with the function's own name.
         `Function:${T}/test-shapes.R:function.local.inner_fn@33:4`,
         `Function:${T}/test-shapes.R:outer`,
-        // Braces evaluated in the caller's frame get no scope: still one node, the first.
+        // Braces evaluated in the caller's frame get no scope: top-level definitions, so the
+        // first keeps the bare id and the second takes its position.
         `Function:${T}/test-shapes.R:s`,
+        `Function:${T}/test-shapes.R:s@43:2`,
       ].sort(),
     );
     const s = nodesOf('Function', `${T}/test-shapes.R`).find((n) => n.id.endsWith(':s'));
@@ -120,19 +122,59 @@ describe('R classes inside block scopes', () => {
 });
 
 describe('R same-name top-level definitions', () => {
-  it('merges repeated classes and functions into the first definition', () => {
+  it('keeps one Class node for a repeated class (documented merge)', () => {
     expect(ids('Class', 'R/repeats.R')).toEqual(['Class:R/repeats.R:AC']);
     expect(nodesOf('Class', 'R/repeats.R')[0].properties.startLine).toBe(0);
+  });
+
+  it('gives each repeated top-level function its own node, the first keeping the bare id', () => {
     expect(ids('Function', 'R/repeats.R')).toEqual(
       [
         'Function:R/repeats.R:caller_one',
         'Function:R/repeats.R:caller_two',
         'Function:R/repeats.R:g',
+        'Function:R/repeats.R:g@10:0',
+        'Function:R/repeats.R:g@18:0',
+        'Function:R/repeats.R:use_value',
       ].sort(),
     );
     expect(
       nodesOf('Function', 'R/repeats.R').find((n) => n.id.endsWith(':g'))?.properties.startLine,
     ).toBe(2);
+  });
+
+  it("keeps each later definition's id suffix equal to its node position", () => {
+    const files = ['R/repeats.R', 'R/positions.R', `${T}/test-shapes.R`, `${T}/test-failclosed.R`];
+    let checked = 0;
+    for (const file of files) {
+      for (const n of nodesOf('Function', file)) {
+        const m = /@(\d+):(\d+)$/.exec(n.id);
+        if (m === null) continue;
+        checked++;
+        // `startLine` is the 0-based row (the first `g` of repeats.R sits on row 2 and reads 2).
+        expect([n.id, n.properties.startLine, n.properties.startColumn]).toEqual([
+          n.id,
+          Number(m[1]),
+          Number(m[2]),
+        ]);
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(8);
+  });
+
+  it('gives one-line and multi-line repeated definitions their own nodes', () => {
+    expect(ids('Function', 'R/positions.R')).toEqual(
+      [
+        'Function:R/positions.R:g1',
+        'Function:R/positions.R:g1@0:20',
+        'Function:R/positions.R:mline',
+        'Function:R/positions.R:mline@3:0',
+      ].sort(),
+    );
+  });
+
+  it('reaches the first definition from every call until call binding follows', () => {
+    // Intermediate state: later definitions have nodes, calls still bind to the first one.
     expect(callsFrom('Function:R/repeats.R:caller_one')).toEqual([
       'Function:R/repeats.R:g:local-call',
     ]);
@@ -153,18 +195,18 @@ describe('R same-name top-level definitions', () => {
     ]);
   });
 
-  it('keeps the calls of a repeated top-level definition when a block-local one shares the name', () => {
+  it('gives a repeated top-level definition a node each next to a block-local one of the name', () => {
     const file = `${T}/test-failclosed.R`;
     expect(ids('Function', file)).toEqual(
       [
         `Function:${file}:caller_a`,
         `Function:${file}:caller_b`,
         `Function:${file}:g`,
+        `Function:${file}:g@4:0`,
         `Function:${file}:local.g@9:2`,
       ].sort(),
     );
-    // Calls of the repeated top-level g keep reaching its one node, before and after the second
-    // definition: a block-local g in the file loses them no edge.
+    // Calls still reach the first definition until call binding follows.
     expect(callsFrom(`Function:${file}:caller_a`)).toEqual([`Function:${file}:g:local-call`]);
     expect(callsFrom(`Function:${file}:caller_b`)).toEqual([`Function:${file}:g:local-call`]);
     // The call inside the local() braces still reaches the block-local definition.
