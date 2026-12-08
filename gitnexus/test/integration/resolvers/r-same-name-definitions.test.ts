@@ -159,7 +159,7 @@ describe('R same-name top-level definitions', () => {
         ]);
       }
     }
-    expect(checked).toBeGreaterThanOrEqual(8);
+    expect(checked).toBeGreaterThanOrEqual(14);
   });
 
   it('gives one-line and multi-line repeated definitions their own nodes', () => {
@@ -173,14 +173,105 @@ describe('R same-name top-level definitions', () => {
     );
   });
 
-  it('reaches the first definition from every call until call binding follows', () => {
-    // Intermediate state: later definitions have nodes, calls still bind to the first one.
+  it('binds a top-level call to the definition that precedes it', () => {
+    expect(callsFrom('File:R/repeats.R')).toEqual(
+      [
+        'Function:R/repeats.R:g:local-call',
+        'Function:R/repeats.R:g@10:0:local-call',
+        'Function:R/repeats.R:g@18:0:local-call',
+      ].sort(),
+    );
+  });
+
+  it('binds a call inside a function body to the last definition', () => {
     expect(callsFrom('Function:R/repeats.R:caller_one')).toEqual([
-      'Function:R/repeats.R:g:local-call',
+      'Function:R/repeats.R:g@18:0:local-call',
     ]);
     expect(callsFrom('Function:R/repeats.R:caller_two')).toEqual([
-      'Function:R/repeats.R:g:local-call',
+      'Function:R/repeats.R:g@18:0:local-call',
     ]);
+  });
+
+  it('binds a recursive call of an earlier definition to the last one, attributed to its own node', () => {
+    expect(callsFrom('Function:R/repeats.R:g@10:0')).toEqual([
+      'Function:R/repeats.R:g@18:0:local-call',
+    ]);
+    expect(callsFrom('Function:R/repeats.R:g')).toEqual([]);
+  });
+
+  it('makes no edge for a function passed as a value', () => {
+    expect(callsFrom('Function:R/repeats.R:use_value')).toEqual([]);
+  });
+
+  it('binds a top-level call before the first definition to the first', () => {
+    expect(ids('Function', 'R/early.R')).toEqual(
+      ['Function:R/early.R:early', 'Function:R/early.R:early@2:0'].sort(),
+    );
+    expect(callsFrom('File:R/early.R')).toEqual(['Function:R/early.R:early:local-call']);
+  });
+
+  it('binds a call in a test_that block to the preceding definition', () => {
+    const file = `${T}/test-binding.R`;
+    expect(callsFrom(`File:${file}`)).toEqual(
+      [`Function:${file}:bound:local-call`, `Function:${file}:bound@2:0:local-call`].sort(),
+    );
+  });
+
+  it('binds a call from another file to the last definition', () => {
+    expect(callsFrom('Function:R/other.R:cross')).toEqual([
+      'Function:R/shared.R:shared@2:0:global-name-fallback',
+    ]);
+  });
+
+  it('leaves a name defined once with its bare id and ordinary edge', () => {
+    expect(callsFrom('Function:R/other.R:uses_lone')).toEqual([
+      'Function:R/other.R:lone:local-call',
+    ]);
+  });
+
+  it('gives a class member sharing the name of repeated functions no say in binding', () => {
+    expect(ids('Function', 'R/members.R')).toEqual(
+      [
+        'Function:R/members.R:caller_run',
+        'Function:R/members.R:run',
+        'Function:R/members.R:run@2:0',
+      ].sort(),
+    );
+    expect(ids('Method', 'R/members.R')).toEqual(['Method:R/members.R:S.run#0']);
+    expect(callsFrom('Function:R/members.R:caller_run')).toEqual([
+      'Function:R/members.R:run@2:0:local-call',
+    ]);
+  });
+
+  it('pins the if/else alternative-definition limitation', () => {
+    // Callers bind by static file order, so the earlier branch's node has no callers.
+    expect(ids('Function', 'R/branches.R')).toEqual(
+      [
+        'Function:R/branches.R:pick',
+        'Function:R/branches.R:pick@3:2',
+        'Function:R/branches.R:use_pick',
+      ].sort(),
+    );
+    expect(callsFrom('Function:R/branches.R:use_pick')).toEqual([
+      'Function:R/branches.R:pick@3:2:local-call',
+    ]);
+    expect(callsFrom('File:R/branches.R')).toEqual(['Function:R/branches.R:pick@3:2:local-call']);
+    const incoming = getRelationships(result, 'CALLS').filter(
+      (e) => e.rel.targetId === 'Function:R/branches.R:pick',
+    );
+    expect(incoming).toEqual([]);
+  });
+
+  it('leaves no later definition without a caller where the fixture calls it', () => {
+    // early.R is left out: its only call precedes the first definition, so the later node has none.
+    const called = ['R/repeats.R', 'R/shared.R', 'R/members.R', `${T}/test-binding.R`];
+    called.push(`${T}/test-failclosed.R`);
+    for (const file of called) {
+      for (const n of nodesOf('Function', file).filter((x) => /@\d+:\d+$/.test(x.id))) {
+        const incoming = getRelationships(result, 'CALLS').filter((e) => e.rel.targetId === n.id);
+        expect([n.id, incoming.length > 0]).toEqual([n.id, true]);
+      }
+    }
   });
 
   it('attaches the members of every same-name class to the merged node', () => {
@@ -206,9 +297,9 @@ describe('R same-name top-level definitions', () => {
         `Function:${file}:local.g@9:2`,
       ].sort(),
     );
-    // Calls still reach the first definition until call binding follows.
-    expect(callsFrom(`Function:${file}:caller_a`)).toEqual([`Function:${file}:g:local-call`]);
-    expect(callsFrom(`Function:${file}:caller_b`)).toEqual([`Function:${file}:g:local-call`]);
+    // Calls inside functions reach the last definition.
+    expect(callsFrom(`Function:${file}:caller_a`)).toEqual([`Function:${file}:g@4:0:local-call`]);
+    expect(callsFrom(`Function:${file}:caller_b`)).toEqual([`Function:${file}:g@4:0:local-call`]);
     // The call inside the local() braces still reaches the block-local definition.
     expect(callsFrom(`File:${file}`)).toEqual([`Function:${file}:local.g@9:2:local-call`]);
   });

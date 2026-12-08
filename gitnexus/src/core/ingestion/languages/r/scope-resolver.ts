@@ -50,6 +50,7 @@ import {
   rFileTopLevel,
 } from './namespace-imports.js';
 import { rProvider } from '../r.js';
+import { isShadowedRepeatedFunction, resolveRepeatedFunctionCall } from './repeated-functions.js';
 import { populateRQualifiedCalls, resolveRQualifiedFreeCall } from './qualified-call.js';
 import { rArityCompatibility, rMergeBindings } from './simple-hooks.js';
 
@@ -247,7 +248,9 @@ export function expandRWildcardNames(
  */
 export function rIsCallableVisibleFromCaller(ctx: {
   readonly candidate: SymbolDefinition;
+  readonly scopes?: ScopeResolutionIndexes;
 }): boolean {
+  if (isShadowedRepeatedFunction(ctx.candidate, ctx.scopes)) return false;
   return !(ctx.candidate.qualifiedName ?? '').includes('.');
 }
 
@@ -365,4 +368,8 @@ export const rScopeResolver: ScopeResolver = {
   // name fallback; a call that spells the full dotted name binds by
   // qualified-name lookup instead (see `rIsCallableVisibleFromCaller`).
   isCallableVisibleFromCaller: rIsCallableVisibleFromCaller,
+
+  // A name the file defines at top level more than once: a call inside a function body reaches
+  // the last definition, a top-level call the nearest one before it (see the hook).
+  resolveUnqualifiedCall: (site, scopes) => resolveRepeatedFunctionCall(site, scopes),
 };

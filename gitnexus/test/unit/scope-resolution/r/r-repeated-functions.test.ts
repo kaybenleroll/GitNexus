@@ -6,12 +6,15 @@ import { describe, expect, it } from 'vitest';
 import type { ParsedFile } from 'gitnexus-shared';
 import { extractParsedFile } from '../../../../src/core/ingestion/scope-extractor-bridge.js';
 import { rProvider } from '../../../../src/core/ingestion/languages/r.js';
+import { rIsCallableVisibleFromCaller } from '../../../../src/core/ingestion/languages/r/scope-resolver.js';
 import { populateClassOwnedMembers } from '../../../../src/core/ingestion/scope-resolution/scope/walkers.js';
 import {
   isLaterRepeatedFunctionAt,
   moduleFunctionDefsByName,
   rRepeatedFunctionDefs,
+  isShadowedRepeatedFunction,
   repeatedFunctionPositionKey,
+  shadowedRepeatedFunctionIds,
 } from '../../../../src/core/ingestion/languages/r/repeated-functions.js';
 
 function parse(src: string, filePath = 'pkg/R/a.R'): ParsedFile {
@@ -182,5 +185,27 @@ describe('repeatedFunctionPositionKey and isLaterRepeatedFunctionAt', () => {
     // Neither the member's column nor the second class's start qualifies.
     expect(isLaterRepeatedFunctionAt(q, 2, 36)).toBe(false);
     expect(isLaterRepeatedFunctionAt(q, 3, 36)).toBe(false);
+  });
+});
+
+describe('shadowed repeated functions', () => {
+  const p = parse(
+    ['g <- function() 1', 'h <- function() 1', 'g <- function() 2', 'g <- function() 3'].join('\n'),
+  );
+  const moduleScope = p.scopes.find((s) => s.id === p.moduleScope)!;
+  const [first, second, last] = rRepeatedFunctionDefs(p).get('g')!;
+
+  it('marks every definition of a repeated name but the last', () => {
+    const shadowed = shadowedRepeatedFunctionIds(moduleScope);
+    expect([...shadowed].sort()).toEqual([first.nodeId, second.nodeId].sort());
+    expect(shadowed.has(last.nodeId)).toBe(false);
+  });
+
+  it('fails open when no scope data is available', () => {
+    expect(isShadowedRepeatedFunction(first, undefined)).toBe(false);
+    expect(rIsCallableVisibleFromCaller({ candidate: first } as never)).toBe(true);
+    expect(rIsCallableVisibleFromCaller({ candidate: first, scopes: undefined } as never)).toBe(
+      true,
+    );
   });
 });
