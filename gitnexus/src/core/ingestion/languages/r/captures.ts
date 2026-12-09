@@ -303,6 +303,9 @@ function recordAsSetterCall(grouped: Record<string, Capture>, call: SyntaxNode):
  * `helper <- 2`, and not `<<-`), outside any function nested in it (that one binds its own). The
  * assignment names are flow-insensitive: a call before the assignment, or under an `if` that may
  * skip it, stops at the local too and is left unresolved rather than bound to the outer function.
+ * `assign("helper", identity)` and `list2env(list(helper = v), environment())` count as ordinary
+ * assignments. A function literal is a definition instead; `resolveLocalCallBeforeDefinition`
+ * handles a call written before it.
  * A name is
  * kept as written, backticks included, which is how a call site spells it. Read from the tree once
  * per function, so the work over a file is linear in its size; the walk is iterative because a
