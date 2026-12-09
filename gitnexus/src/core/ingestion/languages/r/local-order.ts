@@ -244,11 +244,14 @@ function complexTargetName(target: SyntaxNode): string | null {
  * nothing. Each carries its frame, the nearest enclosing function or block (`blockScopes`, by
  * node id). Only names that a function literal also defines somewhere in the file are kept, as
  * only those can matter to the hook. Also the positions of the `assign` calls that are
- * definitions. One linear pass with an explicit stack.
+ * definitions. `frameNames` gives the names a node's frame binds from outside its own code, by
+ * node id (the list of `with(list(..), expr)`), bound where the frame starts. One linear pass
+ * with an explicit stack.
  */
 export function rUnknownBindings(
   root: SyntaxNode,
   blockScopes: ReadonlySet<number>,
+  frameNames: ReadonlyMap<number, readonly string[]> = new Map(),
 ): { bindings: RUnknownBinding[]; assignDefinitions: string[] } {
   const found: RUnknownBinding[] = [];
   const defined: Definitions = { names: new Set(), assignCalls: [] };
@@ -259,7 +262,10 @@ export function rUnknownBindings(
       node.type === 'function_definition' || blockScopes.has(node.id)
         ? positionKey(node)
         : item.frame;
-    for (const { name, at } of bindingsOf(node, defined)) {
+    const outside = blockScopes.has(node.id)
+      ? (frameNames.get(node.id) ?? []).map((name) => ({ name, at: node.startPosition }))
+      : [];
+    for (const { name, at } of [...outside, ...bindingsOf(node, defined)]) {
       found.push({ frame, name: rBareName(name), line: at.row + 1, col: at.column });
     }
     for (const child of node.namedChildren) pending.push({ node: child, frame });

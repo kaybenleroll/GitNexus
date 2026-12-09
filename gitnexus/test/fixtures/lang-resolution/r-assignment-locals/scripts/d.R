@@ -35,7 +35,7 @@ d17_f <- function(x, helper) { pkga::helper(x) }
 d18_f <- function(xs) { for (helper in xs) pkga::helper(1) }
 # d19-d23: each binds `helper` in the frame, so the call below does not reach the outer function.
 # d19, d22 and d23 bind a non-function value (a lexical name, no definition); d21 `with(list())`
-# is still unmodelled and keeps the outer target.
+# binds it while the expression runs.
 d19_f <- function(x) { assign("helper", identity); helper(x) }
 d20_f <- function(x) { local({ helper <- identity; helper(x) }) }
 d21_f <- function(x) { with(list(helper = identity), helper(x)) }
@@ -59,3 +59,19 @@ d33_f <- function(x) { list2env(list(helper = identity), new.env()); helper(x) }
 d34_f <- function(x) { list2env(list(helper = identity), envir = NULL); helper(x) }
 # d35: no outer function of that name: the call still binds the assigned local
 d35_f <- function(x) { assign("only_here", function(y) 1); only_here(x) }
+# d36-d39: `with(list(helper = ..), expr)` binds the name inside `expr` only
+d36_f <- function(x) { with(list(helper = identity), x); helper(x) }
+d37_f <- function(x) { with(list(helper = identity), { helper(x) }) }
+d38_f <- function(x) { with(list(helper = identity), { x }); helper(x) }
+d39_f <- function(x) { with(list(helper = identity), with(list(a = x), helper(x))) }
+d40_f <- function(x) { with(list(a = x), { with(list(helper = identity), x); helper(x) }) }
+# d41-d43: nothing is bound: a data object, a constant, an unnamed value
+d41_f <- function(x, df) { with(df, helper(x)) }
+d42_f <- function(x) { with(list(helper = 2), helper(x)) }
+d43_f <- function(x) { with(list(identity), helper(x)) }
+# d44: a function literal in the list has no node of its own: the name only blocks
+d44_f <- function(x) { with(list(helper = function(y) 1), helper(x)) }
+# d45-d46: another name in the list, and the list's own values, resolve as before
+d45_f <- function(x) { with(list(other = identity), helper(x)) }
+d46_f <- function(x) { with(list(helper = helper(x)), x) }
+d47_f <- function(x) { base::with(data = list(helper = identity), expr = helper(x)) }
