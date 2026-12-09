@@ -14,6 +14,7 @@ import {
   rSetterName,
 } from './assignment.js';
 import {
+  recordRAssignDefinitions,
   recordROrderUnsafeCalls,
   recordRUnknownBindings,
   rOrderUnsafeCallKeys,
@@ -194,7 +195,9 @@ export function emitRScopeCaptures(
 
   recordRR6PrivateMembers(filePath, privateMembers);
   recordROrderUnsafeCalls(filePath, rOrderUnsafeCallKeys(tree.rootNode));
-  recordRUnknownBindings(filePath, rUnknownBindings(tree.rootNode, blockScopes));
+  const unknown = rUnknownBindings(tree.rootNode, blockScopes);
+  recordRUnknownBindings(filePath, unknown.bindings);
+  recordRAssignDefinitions(filePath, unknown.assignDefinitions);
   return out;
 }
 

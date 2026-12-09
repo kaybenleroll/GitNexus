@@ -51,3 +51,21 @@ c25_f <- function() { force({ helper(1) }); helper <- function(y) 2 }
 c26_f <- function() { testthat::expect_error({ helper(1) }); helper <- function(y) 2 }
 # c27: a right-assigned function has no definition node: no edge
 c27_f <- function() { (function() 1) -> helper; helper(); helper <- function() 2 }
+# c28: an earlier `assign` literal is the target, by position
+c28_f <- function() {
+  assign("helper", function() 1)
+  helper()
+  helper <- function() 2
+}
+# c29-c30: an earlier binding with no definition node: no edge
+c29_f <- function() { list2env(list(helper = function() 1), environment()); helper(); helper <- function() 2 }
+c30_f <- function() { x <- assign("helper", function() 1); helper(); helper <- function() 2 }
+# c31: an `assign` after the call, then a constant: the enclosing definition
+c31_f <- function() { helper(); assign("helper", function() 2); helper <- 3 }
+# c32-c33: run order unknown and only a later `assign`: the enclosing definition, as before
+c32_f <- function() { for (i in 1:2) { helper(); assign("helper", function() 2) } }
+c33_f <- function() { g <- function() helper(); assign("helper", function() 2); g() }
+# c34-c36: R binds nothing here, so the call reaches the enclosing definition
+c34_f <- function(x = assign("helper", function() 1)) { helper(1) }
+c35_f <- function() { never(assign("helper", function() 1)); helper(1) }
+c36_f <- function() { p <- lazy(assign("helper", function() 1)); helper(1) }

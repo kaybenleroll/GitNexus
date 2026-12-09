@@ -3095,6 +3095,19 @@ export const R_QUERIES = `
   operator: ["<-" "<<-" "="]
   rhs: (function_definition)) @definition.function
 
+; ── Functions bound by assign("name", function(...)) / delayedAssign(...) ────
+; Which calls bind in the current frame (no envir/pos/inherits = TRUE, literal name) is decided by
+; the provider's \`shouldSkipDefinitionCapture\`, which also requires a function-literal value (a
+; second sibling argument in the pattern would be quadratic in the argument count); keep in lockstep
+; with the scope query (languages/r/query.ts).
+(call
+  function: (identifier) @_assign_fn
+  (#match? @_assign_fn "^(assign|delayedAssign)$")
+  arguments: (arguments
+    (argument
+      value: (string
+        content: (string_content) @name)))) @definition.function
+
 ; ── S4 Classes (setClass("ClassName", ...)) ──────────────────────────────────
 ; The S4 patterns below capture EVERY string argument of the call on purpose.
 ; Which argument names the definition is decided by the provider's

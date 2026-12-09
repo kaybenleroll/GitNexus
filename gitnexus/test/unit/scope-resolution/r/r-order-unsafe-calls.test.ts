@@ -17,6 +17,7 @@ type Channel = {
   r6PrivateMembers: string[];
   orderUnsafeCalls: string[];
   unknownBindings: { frame: string; name: string; line: number; col: number }[];
+  assignDefinitions: string[];
 };
 
 const SOURCE = [
@@ -122,6 +123,9 @@ describe('bindings without a definition node: the capture side channel', () => {
     '  b <- function() 1',
     '  c <- function() 1',
     '  other <- identity',
+    '  assign("d", function() 1)',
+    '  y <- assign("d", function() 2)',
+    '  list2env(list(d = function() 3), environment())',
     '}',
     '',
   ].join('\n');
@@ -129,7 +133,15 @@ describe('bindings without a definition node: the capture side channel', () => {
   it('records formals, assignments and for variables of names a literal also defines', () => {
     parse(BINDINGS, 'R/bind.R');
     const found = collect('R/bind.R')?.unknownBindings ?? [];
-    expect(found.map((b) => `${b.name}@${b.line}`).sort()).toEqual(['a@1', 'a@2', 'b@1', 'c@4']);
+    expect(found.map((b) => `${b.name}@${b.line}`).sort()).toEqual([
+      'a@1',
+      'a@2',
+      'b@1',
+      'c@4',
+      'd@10',
+      'd@11',
+    ]);
+    expect(collect('R/bind.R')?.assignDefinitions).toEqual(['9:2']);
   });
 
   it('a warm (restored) record equals the cold one', () => {

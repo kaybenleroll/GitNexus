@@ -4,9 +4,20 @@ import type { UnqualifiedCallResolution } from '../../scope-resolution/contract/
 import type { ScopeResolutionIndexes } from '../../model/scope-resolution-indexes.js';
 import { lookupNameClaim } from '../../scope-resolution/scope/walkers.js';
 import { R_BLOCK_SCOPE_CALLS } from './block-scope.js';
-import { isRConstantValue, rAssignmentBase, rBoundName } from './assignment.js';
+import {
+  isLexicalAssignment,
+  isRConstantValue,
+  rAssignmentBase,
+  rBoundName,
+} from './assignment.js';
 import { rBareName } from './bare-name.js';
 import { rEagerWrapperOf } from './eager-wrappers.js';
+import {
+  rAssignBindsName,
+  rAssignCallBinding,
+  rAssignMintsDefinition,
+  rList2EnvBindings,
+} from './naming-argument.js';
 import { moduleFunctionDefsByName, pickRepeatedModuleDef } from './repeated-functions.js';
 
 /**
@@ -158,8 +169,35 @@ export interface RUnknownBinding {
 
 type Binding = { readonly name: string; readonly at: SyntaxNode['startPosition'] };
 
+/** The names function literals define, and the `assign` calls among those definitions. */
+interface Definitions {
+  readonly names: Set<string>;
+  readonly assignCalls: string[];
+}
+
+/** The bindings an `assign`, `delayedAssign` or `list2env` call makes without a definition node. */
+function callBindingsOf(call: SyntaxNode, defined: Definitions): readonly Binding[] {
+  const binding = rAssignCallBinding(call);
+  const entries = binding === null ? rList2EnvBindings(call) : [];
+  if ((binding === null && entries.length === 0) || !rAssignBindsName(call)) return [];
+  const at = call.endPosition;
+  if (binding === null) {
+    return entries
+      .filter(({ value }) => value.type !== 'null' && !isRConstantValue(value))
+      .map(({ name }) => ({ name, at }));
+  }
+  const literal = binding.value.type === 'function_definition';
+  if (literal && rAssignMintsDefinition(call)) {
+    defined.names.add(binding.name);
+    defined.assignCalls.push(positionKey(call));
+    return [];
+  }
+  return literal || isLexicalAssignment(binding.value) ? [{ name: binding.name, at }] : [];
+}
+
 /** The bindings `node` makes that have no definition node, and the names it defines. */
-function bindingsOf(node: SyntaxNode, defined: Set<string>): readonly Binding[] {
+function bindingsOf(node: SyntaxNode, defined: Definitions): readonly Binding[] {
+  if (node.type === 'call') return callBindingsOf(node, defined);
   if (node.type === 'for_statement') {
     const variable = node.childForFieldName('variable');
     return variable === null ? [] : [{ name: variable.text, at: variable.endPosition }];
@@ -184,7 +222,7 @@ function bindingsOf(node: SyntaxNode, defined: Set<string>): readonly Binding[] 
   const value = node.childForFieldName(operator === '->' ? 'lhs' : 'rhs');
   if (target === null || value === null) return [];
   if (value.type === 'function_definition' && operator !== '->' && target.type === 'identifier') {
-    defined.add(rBareName(target.text));
+    defined.names.add(rBareName(target.text));
     return [];
   }
   // `<<-` assigns outward; a constant or `NULL` is not a function.
@@ -201,17 +239,19 @@ function complexTargetName(target: SyntaxNode): string | null {
 
 /**
  * The bindings under `root` that may hold a function and have no definition node: formals
- * without a constant default, `<-`, `=` and `->` of a value that may be a function, and `for`
- * variables. Each carries its frame, the nearest enclosing function or block (`blockScopes`, by
+ * without a constant default, `<-`, `=` and `->` of a value that may be a function, `for`
+ * variables, and `assign`/`delayedAssign`/`list2env` calls that bind in the frame but define
+ * nothing. Each carries its frame, the nearest enclosing function or block (`blockScopes`, by
  * node id). Only names that a function literal also defines somewhere in the file are kept, as
- * only those can matter to the hook. One linear pass with an explicit stack.
+ * only those can matter to the hook. Also the positions of the `assign` calls that are
+ * definitions. One linear pass with an explicit stack.
  */
 export function rUnknownBindings(
   root: SyntaxNode,
   blockScopes: ReadonlySet<number>,
-): RUnknownBinding[] {
+): { bindings: RUnknownBinding[]; assignDefinitions: string[] } {
   const found: RUnknownBinding[] = [];
-  const defined = new Set<string>();
+  const defined: Definitions = { names: new Set(), assignCalls: [] };
   const pending = [{ node: root, frame: positionKey(root) }];
   for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
     const { node } = item;
@@ -224,7 +264,23 @@ export function rUnknownBindings(
     }
     for (const child of node.namedChildren) pending.push({ node: child, frame });
   }
-  return found.filter((binding) => defined.has(binding.name));
+  return {
+    bindings: found.filter((binding) => defined.names.has(binding.name)),
+    assignDefinitions: defined.assignCalls,
+  };
+}
+
+const assignDefinitionsByFile = new Map<string, ReadonlySet<string>>();
+
+/** Record the positions of the `assign` calls of `filePath` that are definitions. */
+export function recordRAssignDefinitions(filePath: string, keys: readonly string[]): void {
+  if (keys.length === 0) assignDefinitionsByFile.delete(filePath);
+  else assignDefinitionsByFile.set(filePath, new Set(keys));
+}
+
+/** The recorded `assign` definitions of `filePath`, if any. */
+export function rAssignDefinitionsOf(filePath: string): ReadonlySet<string> | undefined {
+  return assignDefinitionsByFile.get(filePath);
 }
 
 const unknownBindingsByFile = new Map<string, ReadonlyMap<string, readonly RUnknownBinding[]>>();
@@ -289,6 +345,7 @@ const NO_POSITION: Position = { startLine: 0, startCol: 0 };
  */
 function resolveOutward(
   site: ReferenceSite,
+  callScope: Scope,
   frame: Scope,
   start: Position,
   scopes: ScopeResolutionIndexes,
@@ -312,7 +369,7 @@ function resolveOutward(
     const group = byName.get(site.name) ?? byName.get(`\`${site.name}\``);
     if (group !== undefined && group.length >= 2) {
       let insideFunction = false;
-      for (let s: Scope | undefined = frame; s !== undefined; ) {
+      for (let s: Scope | undefined = callScope; s !== undefined; ) {
         if (s.kind === 'Function') insideFunction = true;
         s = s.parent === null ? undefined : scopes.scopeTree.getScope(s.parent as ScopeId);
       }
@@ -328,9 +385,10 @@ function resolveOutward(
  * the same frame (`helper(); helper <- function() 2`). R never reaches that literal, so the call
  * is bound to the nearest earlier binding of the frame: an earlier literal, or nothing when the
  * nearest earlier binding has no definition node, or else outward, from the scope above the one
- * that holds the later local. `undefined` (the shared lookup decides) for a call whose run order
- * is unknown (`rOrderUnsafeCallKeys`) or that sits in a nested function of the frame, and when no
- * local literal follows the call. When the outward lookup finds nothing in this file the result
+ * that holds the later local. `undefined` (the shared lookup decides) when no local literal
+ * follows the call, and for a call whose run order is unknown (`rOrderUnsafeCallKeys`) or that
+ * sits in a nested function of the frame: such a call keeps the link it had before `assign` was a
+ * definition, so when every local is an `assign` written after it, it is bound outward. When the outward lookup finds nothing in this file the result
  * is `unknown`: the contract cannot say "skip the local and continue to the global fallback", so
  * a cross-file outer definition gets no edge.
  */
@@ -352,23 +410,37 @@ export function resolveLocalCallBeforeDefinition(
     return undefined;
   }
   // A function nested in the frame runs later than the whole frame body.
+  let nested = false;
   for (let s: Scope | undefined = callScope; s !== undefined && s.id !== frame.id; ) {
-    if (s.kind === 'Function') return undefined;
+    if (s.kind === 'Function') nested = true;
     s = s.parent === null ? undefined : scopes.scopeTree.getScope(s.parent);
   }
-  if (orderUnsafeByFile.get(callScope.filePath)?.has(`${start.startLine}:${start.startCol}`)) {
-    return undefined;
-  }
   const locals = claim.bindings.filter((b) => b.origin === 'local' && b.def.type === 'Function');
+  const frameKey = `${frame.range.startLine}:${frame.range.startCol}`;
+  const unknown =
+    unknownBindingsByFile
+      .get(callScope.filePath)
+      ?.get(bindingKey(frameKey, rBareName(site.name))) ?? [];
+  if (
+    nested ||
+    orderUnsafeByFile.get(callScope.filePath)?.has(`${start.startLine}:${start.startCol}`)
+  ) {
+    const assigned = assignDefinitionsByFile.get(callScope.filePath);
+    const onlyLaterAssigns =
+      locals.length > 0 &&
+      locals.every(
+        ({ def }) =>
+          !startsAtOrBefore(def, start) &&
+          assigned?.has(`${def.declarationRange?.startLine}:${def.declarationRange?.startCol}`) ===
+            true,
+      );
+    if (!onlyLaterAssigns) return undefined;
+    return unknown.length > 0 ? UNKNOWN : resolveOutward(site, callScope, frame, start, scopes);
+  }
   if (locals.every((b) => startsAtOrBefore(b.def, start))) return undefined;
 
-  const frameKey = `${frame.range.startLine}:${frame.range.startCol}`;
   const unknownBefore = latest(
-    (
-      unknownBindingsByFile
-        .get(callScope.filePath)
-        ?.get(bindingKey(frameKey, rBareName(site.name))) ?? []
-    ).filter((b) => isAtOrBefore(b.line, b.col, start)),
+    unknown.filter((b) => isAtOrBefore(b.line, b.col, start)),
     (b) => ({ startLine: b.line, startCol: b.col }),
   );
   const literalBefore = latest(
@@ -382,5 +454,5 @@ export function resolveLocalCallBeforeDefinition(
     }
   }
   if (literalBefore !== undefined) return { kind: 'resolved', definition: literalBefore.def };
-  return resolveOutward(site, frame, start, scopes);
+  return resolveOutward(site, callScope, frame, start, scopes);
 }

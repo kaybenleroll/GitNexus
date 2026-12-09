@@ -169,6 +169,30 @@ export const R_SCOPE_QUERY = `
   operator: ["<-" "<<-" "="]
   rhs: (function_definition)) @scope.function
 
+;; \`assign("name", function...)\` / \`delayedAssign("name", function...)\` binds a function in the
+;; current frame. The anchor is the call; the name is the string's content. Which calls bind
+;; here (no \`envir\`/\`pos\`/\`inherits = TRUE\`, a literal name) is decided by \`rAssignCallBinding\`
+;; through \`isRNonNamingScopeMatch\`, which drops BOTH matches below together. Like the \`setClass\`
+;; patterns they capture every string argument and leave the choice (and the function-literal value)
+;; to code: a second sibling argument in the pattern would cost time quadratic in the argument count
+;; of every call in the file. These two patterns
+;; and the \`R_QUERIES\` one (\`tree-sitter-queries.ts\`) must stay in lockstep.
+(call
+  function: (identifier) @_assign_fn
+  (#match? @_assign_fn "^(assign|delayedAssign)$")
+  arguments: (arguments
+    (argument
+      value: (string
+        content: (string_content) @declaration.name)))) @declaration.function
+
+(call
+  function: (identifier) @_assign_fn
+  (#match? @_assign_fn "^(assign|delayedAssign)$")
+  arguments: (arguments
+    (argument
+      value: (string
+        content: (string_content) @_assign_str)))) @scope.function
+
 ;; ── Declarations — classes (name only; no qualified_name, see file header) ─
 ;;
 ;; The setClass/setRefClass declaration and the source/library/require imports
