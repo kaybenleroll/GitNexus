@@ -184,7 +184,8 @@ const lexicalAssigned = new WeakMap<SyntaxNode['tree'], Map<number, ReadonlySet<
  * `lexicalAssignmentOf`). Flow-insensitive: a name counts when ANY assignment
  * of it in the body does. A nested function binds its own variables and is not read; `<<-` and
  * `->>` assign outward. `assign("lit", v)`, `delayedAssign("lit", v)` and
- * `list2env(list(lit = v), environment())` bind in this frame (see `lexicalAssignmentNames`); a
+ * `list2env(list(lit = v), environment())` bind in this frame (see `lexicalAssignmentNames`; a
+ * function literal given to `assign` is a definition, not a lexical name); a
  * non-literal name, another target environment, `local()` and `with()` are not modelled
  * (`local({ x <- f })` is read as an assignment in this frame, which only costs an edge).
  *

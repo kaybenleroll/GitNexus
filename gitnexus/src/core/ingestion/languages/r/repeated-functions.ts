@@ -168,7 +168,8 @@ function rangeStartsBefore(
  * the LAST one in file order; a call at top level (including braces such as `local()` and
  * `test_that()`) reaches the nearest definition that precedes it, and a call before the first
  * definition reaches the first. Returns `undefined` (the shared lookup decides) for names defined
- * once and whenever a nearer scope binds the name.
+ * once and whenever a nearer scope binds the name (a call before such a nearer local definition is
+ * `resolveLocalCallBeforeDefinition`'s, chained after this hook).
  */
 export function resolveRepeatedFunctionCall(
   site: ReferenceSite,
