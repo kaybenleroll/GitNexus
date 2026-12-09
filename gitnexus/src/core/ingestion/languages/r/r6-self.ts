@@ -22,8 +22,10 @@ import { assertCloneable } from '../../workers/clone-safety.js';
 import { isRLeftAssignment, rBoundName } from './assignment.js';
 import { rPositionalMemberFormal } from './naming-argument.js';
 import {
+  recordRAssignDefinitions,
   recordROrderUnsafeCalls,
   recordRUnknownBindings,
+  rAssignDefinitionsOf,
   rOrderUnsafeCallsOf,
   rUnknownBindingsOf,
   type RUnknownBinding,
@@ -193,6 +195,8 @@ interface RCaptureSideChannel {
   readonly orderUnsafeCalls: readonly string[];
   /** The bindings without a definition node that a call before a local literal is read against. */
   readonly unknownBindings: readonly RUnknownBinding[];
+  /** `line:column` of each `assign` call that is a definition. */
+  readonly assignDefinitions: readonly string[];
 }
 
 const r6PrivateMembersByFile = new Map<string, ReadonlySet<string>>();
@@ -215,12 +219,21 @@ export function collectRCaptureSideChannel(filePath: string): RCaptureSideChanne
   const keys = r6PrivateMembersByFile.get(filePath);
   const unsafe = rOrderUnsafeCallsOf(filePath);
   const unknown = rUnknownBindingsOf(filePath);
-  if (keys === undefined && unsafe === undefined && unknown === undefined) return undefined;
+  const assigned = rAssignDefinitionsOf(filePath);
+  if (
+    keys === undefined &&
+    unsafe === undefined &&
+    unknown === undefined &&
+    assigned === undefined
+  ) {
+    return undefined;
+  }
   return assertCloneable<RCaptureSideChannel>({
     kind: 'r',
     r6PrivateMembers: [...(keys ?? [])],
     orderUnsafeCalls: [...(unsafe ?? [])],
     unknownBindings: [...(unknown ?? [])],
+    assignDefinitions: [...(assigned ?? [])],
   });
 }
 
@@ -231,6 +244,7 @@ export function applyRCaptureSideChannel(parsed: ParsedFile): void {
   recordRR6PrivateMembers(parsed.filePath, new Set(own?.r6PrivateMembers ?? []));
   recordROrderUnsafeCalls(parsed.filePath, new Set(own?.orderUnsafeCalls ?? []));
   recordRUnknownBindings(parsed.filePath, own?.unknownBindings ?? []);
+  recordRAssignDefinitions(parsed.filePath, own?.assignDefinitions ?? []);
 }
 
 /** Whether `def` is a member of an R6 class's `private` list. */

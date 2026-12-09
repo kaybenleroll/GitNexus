@@ -33,10 +33,29 @@ d16_f <- function(x) { helper <- identity; d16_g <- function() helper(x); d16_g(
 # d17/d18: a parameter or a `for` variable of the qualified name does not hide the qualified call
 d17_f <- function(x, helper) { pkga::helper(x) }
 d18_f <- function(xs) { for (helper in xs) pkga::helper(1) }
-# d19-d21: bindings the provider does not model (documented, R-02). In R each one binds `helper`
-# in the frame, so the call below does not reach the outer function; the provider still binds it.
+# d19-d23: each binds `helper` in the frame, so the call below does not reach the outer function.
+# d19, d22 and d23 bind a non-function value (a lexical name, no definition); d21 `with(list())`
+# is still unmodelled and keeps the outer target.
 d19_f <- function(x) { assign("helper", identity); helper(x) }
 d20_f <- function(x) { local({ helper <- identity; helper(x) }) }
 d21_f <- function(x) { with(list(helper = identity), helper(x)) }
 d22_f <- function(x) { delayedAssign("helper", identity); helper(x) }
 d23_f <- function(x) { list2env(list(helper = identity), environment()); helper(x) }
+d23b_f <- function(x) { list2env(list(helper = 2), environment()); helper(x) }
+# d24: `assign` of a function literal defines a local function; calls in its body belong to it
+d24_f <- function(x) { assign("helper", function(y) some_fn()); helper(x) }
+# d25: a call before the `assign` is not bound to the later local (call-before-definition rule)
+d25_f <- function(x) { helper(x); assign("helper", function(y) 2) }
+# d26: `delayedAssign` of a function literal
+d26_f <- function(x) { delayedAssign("helper", function(y) 3); helper(x) }
+# d27-d34: negative controls, no new binding: the call keeps reaching the outer function
+d27_f <- function(x) { nm <- "helper"; assign(nm, function(y) 4); helper(x) }
+d28_f <- function(x, e) { assign("helper", function(y) 5, envir = e); helper(x) }
+d29_f <- function(x) { assign("helper", function(y) 6, pos = 1); helper(x) }
+d30_f <- function(x) { assign("helper", function(y) 7, inherits = TRUE); helper(x) }
+d31_f <- function(x, e) { delayedAssign("helper", function(y) 8, eval.env = e); helper(x) }
+d32_f <- function(x) { list2env(list(helper = identity)); helper(x) }
+d33_f <- function(x) { list2env(list(helper = identity), new.env()); helper(x) }
+d34_f <- function(x) { list2env(list(helper = identity), envir = NULL); helper(x) }
+# d35: no outer function of that name: the call still binds the assigned local
+d35_f <- function(x) { assign("only_here", function(y) 1); only_here(x) }

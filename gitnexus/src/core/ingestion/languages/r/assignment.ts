@@ -8,6 +8,12 @@
  */
 import type { SyntaxNode } from '../../utils/ast-helpers.js';
 import { rBareName } from './bare-name.js';
+import {
+  rAssignBindsName,
+  rAssignCallBinding,
+  rAssignMintsDefinition,
+  rList2EnvBindings,
+} from './naming-argument.js';
 
 const LEFT_ASSIGN_OPERATORS: ReadonlySet<string> = new Set(['<-', '<<-', '=']);
 
@@ -111,6 +117,34 @@ export function rAssignmentBase(target: SyntaxNode): SyntaxNode | null {
   return null;
 }
 
+/**
+ * The names (as written) a node binds in this frame to a value that may be a function: one for an
+ * assignment operator, one for `assign("lit", v)` / `delayedAssign("lit", v)` written where it
+ * binds in the frame (`rAssignBindsName`) with a plain value, or a function literal that gets no
+ * definition (`rAssignMintsDefinition`), and each name of
+ * `list2env(list(..), environment())` whose value is not a constant or `NULL` (a function literal
+ * there has no definition of its own, so its name counts). Empty for anything else.
+ */
+function lexicalAssignmentNames(node: SyntaxNode): readonly string[] {
+  if (node.type === 'call') {
+    const binding = rAssignCallBinding(node);
+    if (binding !== null) {
+      if (!rAssignBindsName(node)) return [];
+      // A function literal with a definition node is a definition, not a lexical name.
+      const named =
+        binding.value.type === 'function_definition'
+          ? !rAssignMintsDefinition(node)
+          : isLexicalAssignment(binding.value);
+      return named ? [binding.name] : [];
+    }
+    return rList2EnvBindings(node)
+      .filter(({ value }) => value.type !== 'null' && !isRConstantValue(value))
+      .map(({ name }) => name);
+  }
+  const single = lexicalAssignmentOf(node);
+  return single === null ? [] : [single];
+}
+
 /** The name (as written) an assignment node binds to a value that may be a function, or null. */
 function lexicalAssignmentOf(node: SyntaxNode): string | null {
   if (node.type !== 'binary_operator') return null;
@@ -149,8 +183,10 @@ const lexicalAssigned = new WeakMap<SyntaxNode['tree'], Map<number, ReadonlySet<
  * called name, so `foo(x) <- 1` binds `x`; a complex target based on `self` binds nothing, see
  * `lexicalAssignmentOf`). Flow-insensitive: a name counts when ANY assignment
  * of it in the body does. A nested function binds its own variables and is not read; `<<-` and
- * `->>` assign outward; `assign()`, `delayedAssign()`, `list2env()`, `local()` and `with()` are not
- * modelled (`local({ x <- f })` is read as an assignment in this frame, which only costs an edge).
+ * `->>` assign outward. `assign("lit", v)`, `delayedAssign("lit", v)` and
+ * `list2env(list(lit = v), environment())` bind in this frame (see `lexicalAssignmentNames`); a
+ * non-literal name, another target environment, `local()` and `with()` are not modelled
+ * (`local({ x <- f })` is read as an assignment in this frame, which only costs an edge).
  *
  * The rename guard conservatively includes nested blocks when looking for a conflicting write.
  * Call resolution passes its captured block boundaries to the same assignment walker.
@@ -181,8 +217,7 @@ export function collectRFrameNames(
       const variable = node.childForFieldName('variable');
       if (variable?.type === 'identifier') names.add(variable.text);
     }
-    const assigned = lexicalAssignmentOf(node);
-    if (assigned !== null) names.add(assigned);
+    for (const assigned of lexicalAssignmentNames(node)) names.add(assigned);
     for (const child of node.namedChildren) pending.push(child);
   }
   return names;

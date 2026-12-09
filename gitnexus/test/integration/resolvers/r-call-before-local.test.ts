@@ -103,6 +103,48 @@ describe('an earlier binding of the frame decides before the later literal', () 
   });
 });
 
+describe('`assign` and `list2env` bindings around the call', () => {
+  it('c28 an earlier assign literal is the target, not the later literal', () => {
+    const row = readFileSync(path.join(FIXTURES, 'r-call-before-local/R/cases.R'), 'utf8')
+      .split('\n')
+      .indexOf('  assign("helper", function() 1)');
+    expect(row).toBeGreaterThan(0);
+    expect(edges('c28_f')).toEqual([
+      expect.stringMatching(new RegExp(`^Function:R/cases\\.R:function\\.helper@${row}:2:`)),
+    ]);
+  });
+
+  it.each([
+    ['c29 an earlier list2env literal', 'c29_f'],
+    ['c30 an assign that binds but defines nothing', 'c30_f'],
+  ])('%s: no edge', (_label, caller) => {
+    expect(edges(caller)).toEqual([]);
+  });
+
+  it.each([
+    ['c31 an assign after the call', 'c31_f'],
+    ['c32 a loop with a later assign', 'c32_f'],
+    ['c34 an unforced parameter default', 'c34_f'],
+    ['c35 an argument of a function that ignores it', 'c35_f'],
+    ['c36 an argument of a lazy function', 'c36_f'],
+  ])('%s: the enclosing definition', (_label, caller) => {
+    expect(edges(caller)).toContain('Function:R/cases.R:helper:local-call:0.85');
+    expect(edges(caller).filter((e) => LOCAL.test(e))).toEqual([]);
+  });
+});
+
+describe('a closure written before a later assign', () => {
+  it('c33 keeps the link to the enclosing definition', () => {
+    const row = readFileSync(path.join(FIXTURES, 'r-call-before-local/R/cases.R'), 'utf8')
+      .split('\n')
+      .findIndex((line) => line.startsWith('c33_f <-'));
+    const targets = getRelationships(result, 'CALLS')
+      .filter((e) => new RegExp(`\\.g@${row}:`).test(e.rel.sourceId))
+      .map((e) => e.rel.targetId);
+    expect(targets).toEqual(['Function:R/cases.R:helper']);
+  });
+});
+
 describe('controls: the local stays the target (behaviour unchanged)', () => {
   it.each([
     ['c2 the local precedes the call', 'c2_f'],

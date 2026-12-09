@@ -34,6 +34,8 @@
  * See {@link rPositionalMemberFormal}.
  */
 
+import { R_BLOCK_SCOPE_CALLS } from './block-scope.js';
+import { rCalleeIn, rEagerWrapperOf } from './eager-wrappers.js';
 import type { SyntaxNode } from '../../utils/ast-helpers.js';
 import type { CaptureMap } from '../../language-provider.js';
 
@@ -479,6 +481,10 @@ export function isRNamingArgument(argument: SyntaxNode, formal: string): boolean
  * they are not considered here.
  */
 export function isRNonNamingArgumentCapture(captureMap: CaptureMap): boolean {
+  const assignFn = captureMap['_assign_fn'];
+  if (assignFn !== undefined) {
+    return isRNonBindingAssignMatch(assignFn, captureMap['name']);
+  }
   // `mypkg::setClass(...)` is that package's own function, not the methods one.
   if (isRForeignQualifier(captureMap['_qual'])) return true;
   // A member of a list passed by position: kept only when that argument is the member list.
@@ -504,6 +510,286 @@ export function isRNonNamingArgumentCapture(captureMap: CaptureMap): boolean {
   return !isRNamingArgument(argument, formal);
 }
 
+/** `assign`'s formals, in order (base package). */
+const ASSIGN_FORMALS: readonly string[] = ['x', 'value', 'pos', 'envir', 'inherits', 'immediate'];
+/** `delayedAssign`'s formals, in order (base package). */
+const DELAYED_ASSIGN_FORMALS: readonly string[] = ['x', 'value', 'eval.env', 'assign.env'];
+/** `list2env`'s formals, in order (base package). */
+const LIST2ENV_FORMALS: readonly string[] = ['x', 'envir', 'parent', 'hash', 'size'];
+
+/** The matched value of `formal`, or null when no argument reaches it or it has no value. */
+function matchedValue(
+  list: SyntaxNode,
+  formals: readonly string[],
+  formal: string,
+): SyntaxNode | null {
+  return getRMatchedArgument(list, formals, formal)?.childForFieldName('value') ?? null;
+}
+
+/** The text of a string literal with no escapes or interpolation, else null. */
+function plainStringText(node: SyntaxNode): string | null {
+  if (node.type !== 'string') return null;
+  const parts = node.namedChildren.filter((child) => child.type !== 'comment');
+  const [only] = parts;
+  if (parts.length !== 1 || only === undefined || only.type !== 'string_content') return null;
+  return only.text.length > 0 ? only.text : null;
+}
+
+/** A name bound in the current frame by `assign("lit", value)` / `delayedAssign("lit", value)`. */
+export interface RAssignBinding {
+  /** The bound name, as written inside the quotes. */
+  readonly name: string;
+  /** The `string` node that holds it. */
+  readonly nameNode: SyntaxNode;
+  /** The value node (a `function_definition` mints a definition, anything else a lexical name). */
+  readonly value: SyntaxNode;
+}
+
+/**
+ * What `assign("lit", value)` or `delayedAssign("lit", value)` binds in the frame the call runs
+ * in, or null when it binds nothing there or the name is not a literal. Arguments are matched as R
+ * matches them (`getRMatchedArgument`). A target environment (`envir`, `pos`; `eval.env`,
+ * `assign.env`) or `inherits = TRUE` moves the binding elsewhere, so none is bound here. One
+ * helper serves the lexical names, the scope query and the legacy definition query, so the three
+ * cannot drift.
+ */
+export function rAssignCallBinding(call: SyntaxNode): RAssignBinding | null {
+  if (call.type !== 'call') return null;
+  const callee = call.childForFieldName('function');
+  if (callee?.type !== 'identifier') return null;
+  const delayed = callee.text === 'delayedAssign';
+  if (!delayed && callee.text !== 'assign') return null;
+  const list = call.childForFieldName('arguments');
+  if (list === null) return null;
+  const formals = delayed ? DELAYED_ASSIGN_FORMALS : ASSIGN_FORMALS;
+  const elsewhere = delayed ? ['eval.env', 'assign.env'] : ['pos', 'envir'];
+  for (const formal of elsewhere) {
+    if (getRMatchedArgument(list, formals, formal) !== null) return null;
+  }
+  if (!delayed) {
+    const inherits = matchedValue(list, formals, 'inherits');
+    if (inherits !== null && inherits.type !== 'false') return null;
+  }
+  const nameNode = matchedValue(list, formals, 'x');
+  const value = matchedValue(list, formals, 'value');
+  if (nameNode === null || value === null) return null;
+  const name = plainStringText(nameNode);
+  return name === null ? null : { name, nameNode, value };
+}
+
+/**
+ * Which `assign`, `delayedAssign` and `list2env` calls of a tree act on the frame they are written
+ * in. `binds`: R binds the name there, so it is a lexical name or a definition and an earlier
+ * binding for the calls after it. `mints`: the call also gets a definition node, a stricter set.
+ */
+interface RFrameCalls {
+  readonly binds: ReadonlySet<number>;
+  readonly mints: ReadonlySet<number>;
+}
+
+/** Whether the code at a node binds in the frame that holds it, per question. */
+interface RRunPosition {
+  readonly binds: boolean;
+  readonly mints: boolean;
+}
+
+const IN_FRAME: RRunPosition = { binds: true, mints: true };
+const ELSEWHERE: RRunPosition = { binds: false, mints: false };
+
+const BINDING_CALLEES: ReadonlySet<string> = new Set(['assign', 'delayedAssign', 'list2env']);
+
+/** Callees that evaluate any argument in place: the name is bound, but no definition is minted. */
+const NAME_ONLY_CALLEES: ReadonlySet<string> = new Set([
+  'return',
+  'print',
+  'stopifnot',
+  'switch',
+  'list',
+  'c',
+  'capture.output',
+  'withCallingHandlers',
+]);
+
+/** Operators whose operands R may not evaluate as written: formulas and pipes. */
+const UNEVALUATING_OPERATORS: ReadonlySet<string> = new Set(['~', '|>', '%>%']);
+
+/** `local`'s formals, in order (base package). */
+const LOCAL_FORMALS: readonly string[] = ['expr', 'envir'];
+
+const BLOCK_SCOPE_CALLEES: ReadonlySet<string> = new Set(R_BLOCK_SCOPE_CALLS);
+
+/** Whether the braces passed to `call` are a frame of their own (`local({})`, `test_that`). */
+function opensBlockFrame(call: SyntaxNode, list: SyntaxNode): boolean {
+  const name = rCalleeIn(call, 'base', 'testthat');
+  if (name === undefined || !BLOCK_SCOPE_CALLEES.has(name)) return false;
+  return name !== 'local' || getRMatchedArgument(list, LOCAL_FORMALS, 'envir') === null;
+}
+
+/** The position of an argument's value, given the position of its call. */
+function argumentPosition(
+  call: SyntaxNode,
+  list: SyntaxNode,
+  argument: SyntaxNode,
+  position: RRunPosition,
+): RRunPosition {
+  if (argument.childForFieldName('value')?.type === 'braced_expression') {
+    // The braces of a block are a boundary: a binding inside is a binding of the block.
+    if (opensBlockFrame(call, list)) return IN_FRAME;
+  }
+  const wrapper = rEagerWrapperOf(call);
+  if (
+    wrapper?.evaluated.some(
+      (formal) => getRMatchedArgument(list, wrapper.formals, formal)?.id === argument.id,
+    ) === true
+  ) {
+    return position;
+  }
+  const name = rCalleeIn(call, 'base', 'utils');
+  return name !== undefined && NAME_ONLY_CALLEES.has(name)
+    ? { binds: position.binds, mints: false }
+    : ELSEWHERE;
+}
+
+/** The position of `child`, a direct child of `node`. */
+function childPosition(node: SyntaxNode, child: SyntaxNode, position: RRunPosition): RRunPosition {
+  switch (node.type) {
+    case 'program':
+    case 'braced_expression':
+    case 'for_statement':
+    case 'while_statement':
+    case 'repeat_statement':
+      return position;
+    case 'function_definition':
+      return node.childForFieldName('body')?.id === child.id ? IN_FRAME : ELSEWHERE;
+    case 'if_statement':
+      return node.childForFieldName('condition')?.text === 'FALSE' &&
+        node.childForFieldName('consequence')?.id === child.id
+        ? ELSEWHERE
+        : position;
+    case 'binary_operator':
+    case 'unary_operator':
+    case 'parenthesized_expression':
+      return UNEVALUATING_OPERATORS.has(node.childForFieldName('operator')?.text ?? '')
+        ? ELSEWHERE
+        : { binds: position.binds, mints: false };
+    default:
+      return ELSEWHERE;
+  }
+}
+
+const frameCalls = new WeakMap<SyntaxNode['tree'], RFrameCalls>();
+
+/**
+ * One top-down pass over the tree, once per tree, with an explicit stack: a walk up from each call
+ * would be quadratic, as tree-sitter's `.parent` descends from the root again.
+ */
+function frameCallsOf(tree: SyntaxNode['tree']): RFrameCalls {
+  const known = frameCalls.get(tree);
+  if (known !== undefined) return known;
+  const binds = new Set<number>();
+  const mints = new Set<number>();
+  const pending = [{ node: tree.rootNode as SyntaxNode, position: IN_FRAME }];
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    const { node, position } = item;
+    if (node.type !== 'call') {
+      for (const child of node.namedChildren) {
+        pending.push({ node: child, position: childPosition(node, child, position) });
+      }
+      continue;
+    }
+    const callee = node.childForFieldName('function');
+    if (callee !== null) {
+      if (BINDING_CALLEES.has(callee.text)) {
+        if (position.binds) binds.add(node.id);
+        if (position.mints) mints.add(node.id);
+      }
+      pending.push({ node: callee, position: ELSEWHERE });
+    }
+    const list = node.childForFieldName('arguments');
+    for (const argument of list?.namedChildren ?? []) {
+      const value = argument.type === 'argument' ? argument.childForFieldName('value') : null;
+      if (list === null || value === null) continue;
+      pending.push({ node: value, position: argumentPosition(node, list, argument, position) });
+    }
+  }
+  const found = { binds, mints };
+  frameCalls.set(tree, found);
+  return found;
+}
+
+/**
+ * Whether R binds the name of an `assign`, `delayedAssign` or `list2env` call in the frame the
+ * call is written in. Walking out to the nearest function body, block or the file, each step is
+ * braces, `if`, a loop, an operand, parentheses, an argument an eager wrapper evaluates
+ * (`eager-wrappers.ts`) or an argument of a name-only callee. Anything else (`local(..)` unbraced,
+ * `quote`, `with(e, ..)`, a parameter default, a formula, a pipe, `if (FALSE)`, an argument of any
+ * other function) does not count: R binds elsewhere, or may never run the call.
+ */
+export function rAssignBindsName(call: SyntaxNode): boolean {
+  return frameCallsOf(call.tree).binds.has(call.id);
+}
+
+/**
+ * Whether such a call is also a definition when its value is a function literal. Stricter than
+ * `rAssignBindsName`: operands, parentheses and name-only callees are left out.
+ */
+export function rAssignMintsDefinition(call: SyntaxNode): boolean {
+  return frameCallsOf(call.tree).mints.has(call.id);
+}
+
+/** A name bound by `list2env`, with the value its `list()` call gives it. */
+export interface RList2EnvBinding {
+  readonly name: string;
+  readonly value: SyntaxNode;
+}
+
+/**
+ * What `list2env(list(a = .., b = ..), environment())` binds in the frame it runs in. Only a
+ * literal `environment()` target (named `envir =` or second positional) is this frame: `NULL`, a
+ * missing target, a variable or `new.env()` bind elsewhere. Empty when nothing is bound.
+ */
+export function rList2EnvBindings(call: SyntaxNode): readonly RList2EnvBinding[] {
+  if (call.type !== 'call' || call.childForFieldName('function')?.text !== 'list2env') return [];
+  const list = call.childForFieldName('arguments');
+  if (list === null) return [];
+  const envir = matchedValue(list, LIST2ENV_FORMALS, 'envir');
+  if (envir?.type !== 'call' || envir.childForFieldName('function')?.text !== 'environment') {
+    return [];
+  }
+  const envirArgs = envir.childForFieldName('arguments');
+  if (envirArgs !== null && envirArgs.namedChildren.some((child) => child.type === 'argument')) {
+    return [];
+  }
+  const source = matchedValue(list, LIST2ENV_FORMALS, 'x');
+  if (source?.type !== 'call' || source.childForFieldName('function')?.text !== 'list') return [];
+  const bindings: RList2EnvBinding[] = [];
+  for (const argument of source.childForFieldName('arguments')?.namedChildren ?? []) {
+    if (argument.type !== 'argument') continue;
+    const name = argument.childForFieldName('name');
+    const value = argument.childForFieldName('value');
+    if (name === null || value === null || rArgumentName(name).length === 0) continue;
+    bindings.push({ name: rArgumentName(name), value });
+  }
+  return bindings;
+}
+
+/**
+ * Whether a match of the `assign("lit", function...)` / `delayedAssign(...)` pattern (scope query
+ * or `R_QUERIES`) binds nothing here, so both of its matches are dropped together. The patterns
+ * capture every string argument of the call (a second sibling argument in the pattern would cost
+ * time quadratic in the argument count); the choice is made here: the call must bind a literal
+ * name to a function literal, and `name` must be the string that names it. `callee` is the
+ * `@_assign_fn` capture, `name` the captured string content.
+ */
+function isRNonBindingAssignMatch(callee: SyntaxNode, name: SyntaxNode | undefined): boolean {
+  const call = callee.parent;
+  const binding = call === null ? null : rAssignCallBinding(call);
+  if (call === null || binding === null || binding.value.type !== 'function_definition')
+    return true;
+  if (!rAssignMintsDefinition(call)) return true;
+  return name === undefined || name.parent?.id !== binding.nameNode.id;
+}
+
 /** The captures of a raw tree-sitter match, as the scope emitter sees them. */
 interface RawCapture {
   readonly name: string;
@@ -520,6 +806,13 @@ const SCOPE_CALLEE_CAPTURES: ReadonlySet<string> = new Set(['_s4_decl', '_srcfn'
  * every such argument; the emitter drops these matches.
  */
 export function isRNonNamingScopeMatch(captures: readonly RawCapture[]): boolean {
+  const assignFn = captures.find((c) => c.name === '_assign_fn');
+  if (assignFn !== undefined) {
+    return isRNonBindingAssignMatch(
+      assignFn.node,
+      captures.find((c) => c.name === 'declaration.name' || c.name === '_assign_str')?.node,
+    );
+  }
   if (isRForeignQualifier(captures.find((c) => c.name === '_qual')?.node)) return true;
   // A method in a list passed by position: kept only when that argument is the member list.
   const positional = captures.find((c) => c.name === '_positional');

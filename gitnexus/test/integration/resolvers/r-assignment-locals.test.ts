@@ -9,12 +9,17 @@
  * is skipped by R at a call (it keeps reaching the outer function). `<<-` assigns outward and
  * binds nothing here.
  *
+ * `assign("name", function...)` and `delayedAssign` define a local function (a graph node at the
+ * call position); `assign`/`delayedAssign` of another value and `list2env(list(..), environment())`
+ * bind a name only. A target environment, `inherits = TRUE`, a non-literal name or any other
+ * `list2env` target bind nothing here. `with(list(..), ..)` stays unmodelled.
+ *
  * Fixture `r-assignment-locals/scripts/d.R` (callers `dN_f`, N is the probe case of the review
  * repro) with a package `pkga` that exports its own `helper`.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
-import { FIXTURES, getRelationships, runPipelineFromRepo } from './helpers.js';
+import { FIXTURES, getNodesForFile, getRelationships, runPipelineFromRepo } from './helpers.js';
 import type { PipelineResult } from './helpers.js';
 
 beforeAll(() => vi.stubEnv('GITNEXUS_WORKER_READY_TIMEOUT_MS', '60000'));
@@ -96,21 +101,84 @@ describe('qualified calls inside a function that assigns the same name', () => {
   });
 });
 
-describe('bindings the provider does not model keep the outer function as the target (R-02)', () => {
-  // In R each of these binds `helper` in the function's frame, so the call does not reach the
-  // outer function. The provider reads only `<-`, `=` and `->`: the edge below is a wrong target,
-  // pinned so that modelling any of them shows up here.
+describe('assign(), delayedAssign() and list2env() bind a name in the frame (R-02)', () => {
   it.each([
     ['d19 assign("helper", identity)', 'd19_f'],
-    ['d21 with(list(helper = identity), helper(x))', 'd21_f'],
     ['d22 delayedAssign("helper", identity)', 'd22_f'],
     ['d23 list2env(list(helper = identity), environment())', 'd23_f'],
-  ])('%s: still bound to the outer helper', (_label, caller) => {
-    expect(targets(caller)).toEqual([OUTER_HELPER]);
+  ])('%s: a lexical name, so no edge to the outer helper', (_label, caller) => {
+    expect(targets(caller)).toEqual([]);
+  });
+
+  it('d21 with(list(helper = identity), ...) is still unmodelled: the outer helper stays the target', () => {
+    expect(targets('d21_f')).toEqual([OUTER_HELPER]);
   });
 
   it('d20 local({ helper <- identity; helper(x) }): the braces are read as the function body, so no edge', () => {
     expect(targets('d20_f')).toEqual([]);
+  });
+});
+
+describe('assign("name", function...) defines a local function', () => {
+  const localNodes = () =>
+    getNodesForFile(result, 'scripts/d.R').labelled.filter((q) => q === 'Function:helper');
+
+  it('d24 the call binds the local node, not the outer helper', () => {
+    const edges = targets('d24_f');
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).not.toBe(OUTER_HELPER);
+    expect(edges[0]).toMatch(/^Function:scripts\/d\.R:function\.helper@/);
+  });
+
+  it('the calls in the assigned function body are credited to the local, not the outer helper', () => {
+    const local = targets('d24_f')[0] as string;
+    const fromLocal = getRelationships(result, 'CALLS')
+      .filter((e) => e.rel.sourceId === local)
+      .map((e) => e.rel.targetId);
+    expect(fromLocal).toEqual(['Function:scripts/d.R:some_fn']);
+    const fromOuter = getRelationships(result, 'CALLS').filter(
+      (e) => e.rel.sourceId === OUTER_HELPER,
+    );
+    expect(fromOuter).toEqual([]);
+  });
+
+  it('graph nodes: the outer helper, d6, d24, d25 and d26 only (d35 is `only_here`) (the excluded forms mint none)', () => {
+    expect(localNodes()).toHaveLength(5);
+  });
+
+  it('d35 with no outer function of that name the call binds the assigned local', () => {
+    const edges = targets('d35_f');
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatch(/^Function:scripts\/d\.R:function\.only_here@/);
+  });
+
+  it('d25 a call before the assign binds outward, not the later local', () => {
+    expect(targets('d25_f')).toEqual([OUTER_HELPER]);
+  });
+
+  it('d26 delayedAssign of a function literal binds the local', () => {
+    const edges = targets('d26_f');
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatch(/^Function:scripts\/d\.R:function\.helper@/);
+  });
+
+  it.each([
+    ['d27 non-literal name', 'd27_f'],
+    ['d28 envir =', 'd28_f'],
+    ['d29 pos =', 'd29_f'],
+    ['d30 inherits = TRUE', 'd30_f'],
+    ['d31 delayedAssign eval.env =', 'd31_f'],
+  ])('%s: no new binding, no graph node, the outer helper stays the target', (_label, caller) => {
+    expect(targets(caller)).toEqual([OUTER_HELPER]);
+  });
+
+  it.each([
+    ['d32 list2env with no envir', 'd32_f'],
+    ['d33 list2env into new.env()', 'd33_f'],
+    ['d34 list2env into envir = NULL', 'd34_f'],
+    ['d23b list2env of a constant', 'd23b_f'],
+  ])('%s binds nothing in this frame: the outer helper stays the target', (_label, caller) => {
+    expect(targets(caller)).toEqual([OUTER_HELPER]);
   });
 });
 
