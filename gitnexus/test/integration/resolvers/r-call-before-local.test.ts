@@ -117,6 +117,7 @@ describe('`assign` and `list2env` bindings around the call', () => {
   it.each([
     ['c29 an earlier list2env literal', 'c29_f'],
     ['c30 an assign that binds but defines nothing', 'c30_f'],
+    ['c37 a with(list()) name', 'c37_f'],
   ])('%s: no edge', (_label, caller) => {
     expect(edges(caller)).toEqual([]);
   });

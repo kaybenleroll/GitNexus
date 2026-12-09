@@ -69,3 +69,5 @@ c33_f <- function() { g <- function() helper(); assign("helper", function() 2); 
 c34_f <- function(x = assign("helper", function() 1)) { helper(1) }
 c35_f <- function() { never(assign("helper", function() 1)); helper(1) }
 c36_f <- function() { p <- lazy(assign("helper", function() 1)); helper(1) }
+# c37: a `with(list())` name is bound before the call: no edge
+c37_f <- function() { with(list(helper = identity), { helper(1); helper <- function(y) 2 }) }

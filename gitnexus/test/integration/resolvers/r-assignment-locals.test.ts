@@ -12,7 +12,7 @@
  * `assign("name", function...)` and `delayedAssign` define a local function (a graph node at the
  * call position); `assign`/`delayedAssign` of another value and `list2env(list(..), environment())`
  * bind a name only. A target environment, `inherits = TRUE`, a non-literal name or any other
- * `list2env` target bind nothing here. `with(list(..), ..)` stays unmodelled.
+ * `list2env` target bind nothing here. `with(list(..), expr)` binds the list's names inside `expr` only.
  *
  * Fixture `r-assignment-locals/scripts/d.R` (callers `dN_f`, N is the probe case of the review
  * repro) with a package `pkga` that exports its own `helper`.
@@ -110,8 +110,27 @@ describe('assign(), delayedAssign() and list2env() bind a name in the frame (R-0
     expect(targets(caller)).toEqual([]);
   });
 
-  it('d21 with(list(helper = identity), ...) is still unmodelled: the outer helper stays the target', () => {
-    expect(targets('d21_f')).toEqual([OUTER_HELPER]);
+  it.each([
+    ['d21 unbraced', 'd21_f'],
+    ['d37 braced', 'd37_f'],
+    ['d39 nested', 'd39_f'],
+    ['d44 a function literal value', 'd44_f'],
+    ['d47 base::with with named arguments', 'd47_f'],
+  ])('%s: with(list(helper = ..), expr) hides the outer helper inside expr', (_label, caller) => {
+    expect(targets(caller)).toEqual([]);
+  });
+
+  it.each([
+    ['d36 a call after an unbraced with()', 'd36_f'],
+    ['d38 a call after a braced with()', 'd38_f'],
+    ['d40 a call after an inner with()', 'd40_f'],
+    ['d41 with(df, ...)', 'd41_f'],
+    ['d42 a constant', 'd42_f'],
+    ['d43 an unnamed value', 'd43_f'],
+    ['d45 another name in the list', 'd45_f'],
+    ['d46 a call in the list itself', 'd46_f'],
+  ])('%s: the outer helper stays the target', (_label, caller) => {
+    expect(targets(caller)).toEqual([OUTER_HELPER]);
   });
 
   it('d20 local({ helper <- identity; helper(x) }): the braces are read as the function body, so no edge', () => {

@@ -186,7 +186,8 @@ const lexicalAssigned = new WeakMap<SyntaxNode['tree'], Map<number, ReadonlySet<
  * `->>` assign outward. `assign("lit", v)`, `delayedAssign("lit", v)` and
  * `list2env(list(lit = v), environment())` bind in this frame (see `lexicalAssignmentNames`; a
  * function literal given to `assign` is a definition, not a lexical name); a
- * non-literal name, another target environment, `local()` and `with()` are not modelled
+ * non-literal name, another target environment and `local()` are not modelled; the names of
+ * `with(list(..), expr)` belong to `expr` alone (with-scope.ts)
  * (`local({ x <- f })` is read as an assignment in this frame, which only costs an edge).
  *
  * The rename guard conservatively includes nested blocks when looking for a conflicting write.

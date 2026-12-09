@@ -21,6 +21,7 @@ import {
   rUnknownBindings,
 } from './local-order.js';
 import { rConstructorAnchorTest } from './receiver-agreement.js';
+import { rWithListScopes } from './with-scope.js';
 import {
   createSelfOwnerClassifier,
   fileBindsSelf,
@@ -55,6 +56,9 @@ export function emitRScopeCaptures(
       if (capture.name === 'scope.block') blockScopes.add(capture.node.id);
     }
   }
+  // `with(list(..), expr)`: an unbraced `expr` is a frame of its own, like the braces of a block.
+  const withScopes = rWithListScopes(rawMatches);
+  for (const expr of withScopes.unbraced) blockScopes.add(expr.id);
   const out: CaptureMatch[] = [];
   // A file that binds `self` itself (`self <- Foo$new()` at top level) has a variable of that name
   // for its free functions to read, so they do not own `self`.
@@ -92,6 +96,9 @@ export function emitRScopeCaptures(
       if (tag === '@type-binding.constructor') constructorAnchor = c.node;
       if (tag === '@scope.module' || tag === '@scope.block') {
         const names = collectRFrameNames(c.node, blockScopes);
+        if (tag === '@scope.block') {
+          for (const name of withScopes.names.get(c.node.id) ?? []) names.add(name);
+        }
         if (names.size > 0)
           grouped['@scope.lexical-names'] = syntheticCapture(
             '@scope.lexical-names',
@@ -193,9 +200,22 @@ export function emitRScopeCaptures(
     }
   }
 
+  for (const expr of withScopes.unbraced) {
+    const names = collectRFrameNames(expr, blockScopes);
+    for (const name of withScopes.names.get(expr.id) ?? []) names.add(name);
+    out.push({
+      '@scope.block': nodeToCapture('@scope.block', expr),
+      '@scope.lexical-names': syntheticCapture(
+        '@scope.lexical-names',
+        expr,
+        JSON.stringify([...names]),
+      ),
+    });
+  }
+
   recordRR6PrivateMembers(filePath, privateMembers);
   recordROrderUnsafeCalls(filePath, rOrderUnsafeCallKeys(tree.rootNode));
-  const unknown = rUnknownBindings(tree.rootNode, blockScopes);
+  const unknown = rUnknownBindings(tree.rootNode, blockScopes, withScopes.names);
   recordRUnknownBindings(filePath, unknown.bindings);
   recordRAssignDefinitions(filePath, unknown.assignDefinitions);
   return out;
