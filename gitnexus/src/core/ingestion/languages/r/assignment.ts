@@ -89,7 +89,7 @@ function firstArgumentValue(call: SyntaxNode): SyntaxNode | null {
  * and `names(x)`, `names(x)[2]`, `pkg::foo(x)` (a replacement call assigns its first argument, never
  * the called name). Null for a target with no identifier at its base (`f()$a`, a string).
  */
-function assignmentBase(target: SyntaxNode): SyntaxNode | null {
+export function rAssignmentBase(target: SyntaxNode): SyntaxNode | null {
   for (let node: SyntaxNode | null = target; node !== null; ) {
     switch (node.type) {
       case 'identifier':
@@ -135,7 +135,7 @@ function lexicalAssignmentOf(node: SyntaxNode): string | null {
   // whatever the value. Not for `self`: writing a field of an R6 instance (`self$count <- 1`,
   // `self$items[[i]] <- v`) leaves `self` the same instance, so it stays the method's typed
   // receiver. Only a plain `self <- v` (above) rebinds it.
-  const base = assignmentBase(target);
+  const base = rAssignmentBase(target);
   if (base === null || base.text.length === 0 || base.text === 'self') return null;
   return base.text;
 }
