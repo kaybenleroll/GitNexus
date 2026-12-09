@@ -38,7 +38,7 @@ import { rBareName } from './bare-name.js';
 import { rOwningPackageDir } from './namespace-imports.js';
 import { R_NESTED_FUNCTION_PROPERTY } from './owner-hooks.js';
 import type { GraphNode, SymbolDefinition } from 'gitnexus-shared';
-import { SupportedLanguages } from 'gitnexus-shared';
+import { EdgeConfidence, SupportedLanguages } from 'gitnexus-shared';
 import { generateId } from '../../../../lib/utils.js';
 import { logger } from '../../../logger.js';
 
@@ -153,7 +153,7 @@ export const attachDeferredROwners = (
       sourceId: ownerId,
       targetId: node.id,
       type: edgeType,
-      confidence: 1.0,
+      confidence: EdgeConfidence.memberOwnership,
       reason: '',
     });
   });
