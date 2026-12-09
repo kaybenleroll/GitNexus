@@ -13,6 +13,12 @@ import {
   rReplacementCallTest,
   rSetterName,
 } from './assignment.js';
+import {
+  recordROrderUnsafeCalls,
+  recordRUnknownBindings,
+  rOrderUnsafeCallKeys,
+  rUnknownBindings,
+} from './local-order.js';
 import { rConstructorAnchorTest } from './receiver-agreement.js';
 import {
   createSelfOwnerClassifier,
@@ -187,6 +193,8 @@ export function emitRScopeCaptures(
   }
 
   recordRR6PrivateMembers(filePath, privateMembers);
+  recordROrderUnsafeCalls(filePath, rOrderUnsafeCallKeys(tree.rootNode));
+  recordRUnknownBindings(filePath, rUnknownBindings(tree.rootNode, blockScopes));
   return out;
 }
 

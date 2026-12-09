@@ -21,6 +21,13 @@ import { definitionIdPosition } from '../../scope-resolution/utils/definition-id
 import { assertCloneable } from '../../workers/clone-safety.js';
 import { isRLeftAssignment, rBoundName } from './assignment.js';
 import { rPositionalMemberFormal } from './naming-argument.js';
+import {
+  recordROrderUnsafeCalls,
+  recordRUnknownBindings,
+  rOrderUnsafeCallsOf,
+  rUnknownBindingsOf,
+  type RUnknownBinding,
+} from './local-order.js';
 
 type MemberResolver = NonNullable<ScopeResolver['resolveReceiverMember']>;
 type MemberParams = Parameters<MemberResolver>;
@@ -182,6 +189,10 @@ interface RCaptureSideChannel {
   readonly kind: 'r';
   /** `line:column` of each private member's definition anchor, as its definition id encodes it. */
   readonly r6PrivateMembers: readonly string[];
+  /** `line:column` of each free call whose run order may differ from its textual order. */
+  readonly orderUnsafeCalls: readonly string[];
+  /** The bindings without a definition node that a call before a local literal is read against. */
+  readonly unknownBindings: readonly RUnknownBinding[];
 }
 
 const r6PrivateMembersByFile = new Map<string, ReadonlySet<string>>();
@@ -202,17 +213,24 @@ export function recordRR6PrivateMembers(filePath: string, keys: ReadonlySet<stri
 /** `LanguageProvider.collectCaptureSideChannel` for R. */
 export function collectRCaptureSideChannel(filePath: string): RCaptureSideChannel | undefined {
   const keys = r6PrivateMembersByFile.get(filePath);
-  if (keys === undefined) return undefined;
-  return assertCloneable<RCaptureSideChannel>({ kind: 'r', r6PrivateMembers: [...keys] });
+  const unsafe = rOrderUnsafeCallsOf(filePath);
+  const unknown = rUnknownBindingsOf(filePath);
+  if (keys === undefined && unsafe === undefined && unknown === undefined) return undefined;
+  return assertCloneable<RCaptureSideChannel>({
+    kind: 'r',
+    r6PrivateMembers: [...(keys ?? [])],
+    orderUnsafeCalls: [...(unsafe ?? [])],
+    unknownBindings: [...(unknown ?? [])],
+  });
 }
 
 /** `ScopeResolver.applyCaptureSideChannel` for R: restore the record of a reused file. */
 export function applyRCaptureSideChannel(parsed: ParsedFile): void {
   const facts = parsed.captureSideChannel as RCaptureSideChannel | undefined;
-  recordRR6PrivateMembers(
-    parsed.filePath,
-    new Set(facts?.kind === 'r' ? facts.r6PrivateMembers : []),
-  );
+  const own = facts?.kind === 'r' ? facts : undefined;
+  recordRR6PrivateMembers(parsed.filePath, new Set(own?.r6PrivateMembers ?? []));
+  recordROrderUnsafeCalls(parsed.filePath, new Set(own?.orderUnsafeCalls ?? []));
+  recordRUnknownBindings(parsed.filePath, own?.unknownBindings ?? []);
 }
 
 /** Whether `def` is a member of an R6 class's `private` list. */

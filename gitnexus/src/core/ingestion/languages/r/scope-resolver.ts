@@ -51,6 +51,7 @@ import {
 } from './namespace-imports.js';
 import { rProvider } from '../r.js';
 import { isShadowedRepeatedFunction, resolveRepeatedFunctionCall } from './repeated-functions.js';
+import { resolveLocalCallBeforeDefinition } from './local-order.js';
 import { populateRQualifiedCalls, resolveRQualifiedFreeCall } from './qualified-call.js';
 import { rArityCompatibility, rMergeBindings } from './simple-hooks.js';
 
@@ -370,6 +371,8 @@ export const rScopeResolver: ScopeResolver = {
   isCallableVisibleFromCaller: rIsCallableVisibleFromCaller,
 
   // A name the file defines at top level more than once: a call inside a function body reaches
-  // the last definition, a top-level call the nearest one before it (see the hook).
-  resolveUnqualifiedCall: (site, scopes) => resolveRepeatedFunctionCall(site, scopes),
+  // the last definition, a top-level call the nearest one before it (see the hook). A call before
+  // a local function literal of its name in the same frame reaches the enclosing binding instead.
+  resolveUnqualifiedCall: (site, scopes) =>
+    resolveRepeatedFunctionCall(site, scopes) ?? resolveLocalCallBeforeDefinition(site, scopes),
 };

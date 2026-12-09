@@ -200,12 +200,25 @@ export function resolveRepeatedFunctionCall(
   });
   const groupIds = new Set(group.map((def) => def.nodeId));
   if (visible.length < 2 || !visible.every((def) => groupIds.has(def.nodeId))) return undefined;
-  if (insideFunction) return { kind: 'resolved', definition: group[group.length - 1] };
+  return { kind: 'resolved', definition: pickRepeatedModuleDef(group, start, insideFunction) };
+}
+
+/**
+ * The definition a call reaches among the `group` of a name defined at top level more than once
+ * (in file order): the last one for a call inside a function body, otherwise the nearest one
+ * that precedes the call, or the first when the call precedes them all.
+ */
+export function pickRepeatedModuleDef(
+  group: readonly SymbolDefinition[],
+  start: { readonly startLine: number; readonly startCol: number },
+  insideFunction: boolean,
+): SymbolDefinition {
+  if (insideFunction) return group[group.length - 1];
   let chosen = group[0];
   for (const def of group) {
     const range = def.declarationRange;
     if (range === undefined || !rangeStartsBefore(range, start)) break;
     chosen = def;
   }
-  return { kind: 'resolved', definition: chosen };
+  return chosen;
 }
