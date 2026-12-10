@@ -4,12 +4,15 @@
  * written before a later local function of the same name.
  */
 import type { SyntaxNode } from '../../utils/ast-helpers.js';
+import { isRConstantValue } from './assignment.js';
+import { rBareName } from './bare-name.js';
 import { rCalleeIn } from './eager-wrappers.js';
 import {
   ASSIGN_FORMALS,
   DELAYED_ASSIGN_FORMALS,
   LIST2ENV_FORMALS,
   getRMatchedArgument,
+  isCurrentEnvironment,
   isRLiteralFalse,
   plainStringText,
   rList2EnvEntries,
@@ -50,13 +53,19 @@ const matchedIn =
     return argument === null ? undefined : argument.childForFieldName('value');
   };
 
-/** Whether an `assign` call with these arguments writes the frame it runs in. */
-function assignsHere(matched: Matched): boolean {
+/**
+ * Whether an `assign` call with these arguments writes the frame it runs in. `aliases` are the
+ * frame's variables that hold its own environment (`rEnvironmentAliases`).
+ */
+function assignsHere(matched: Matched, aliases: ReadonlySet<string>): boolean {
+  const isHere = (target: SyntaxNode | null): boolean =>
+    isFrameEnvironment(target) ||
+    (target?.type === 'identifier' && aliases.has(rBareName(target.text)));
   const envir = matched('envir');
   // `envir` wins over `pos`.
-  if (envir !== undefined) return isFrameEnvironment(envir);
+  if (envir !== undefined) return isHere(envir);
   const pos = matched('pos');
-  return pos === undefined || isFrameEnvironment(pos) || isMinusOne(pos);
+  return pos === undefined || isHere(pos) || isMinusOne(pos);
 }
 
 const bindingOf = (
@@ -67,10 +76,10 @@ const bindingOf = (
   return name === null || !value ? [] : [{ name, value }];
 };
 
-function assignBindings(matched: Matched): readonly RFrameBinding[] {
+function assignBindings(matched: Matched, aliases: ReadonlySet<string>): readonly RFrameBinding[] {
   const inherits = matched('inherits');
   if (inherits && !isRLiteralFalse(inherits)) return [];
-  return assignsHere(matched) ? bindingOf(matched('x'), matched('value')) : [];
+  return assignsHere(matched, aliases) ? bindingOf(matched('x'), matched('value')) : [];
 }
 
 /**
@@ -78,7 +87,10 @@ function assignBindings(matched: Matched): readonly RFrameBinding[] {
  * `rList2EnvBindings` read: `assign` with `envir`, `pos` or `base::`, `delayedAssign` with
  * `assign.env` or `base::`, `base::list2env` and `makeActiveBinding`.
  */
-export function rUnmodelledBindings(call: SyntaxNode): readonly RFrameBinding[] {
+export function rUnmodelledBindings(
+  call: SyntaxNode,
+  aliases: ReadonlySet<string>,
+): readonly RFrameBinding[] {
   if (call.type !== 'call') return [];
   const name = rCalleeIn(call, 'base');
   const list = call.childForFieldName('arguments');
@@ -86,7 +98,7 @@ export function rUnmodelledBindings(call: SyntaxNode): readonly RFrameBinding[] 
   const qualified = call.childForFieldName('function')?.type === 'namespace_operator';
   switch (name) {
     case 'assign':
-      return assignBindings(matchedIn(list, ASSIGN_FORMALS));
+      return assignBindings(matchedIn(list, ASSIGN_FORMALS), aliases);
     case 'delayedAssign': {
       const matched = matchedIn(list, DELAYED_ASSIGN_FORMALS);
       const target = matched('assign.env');
@@ -108,4 +120,134 @@ export function rUnmodelledBindings(call: SyntaxNode): readonly RFrameBinding[] 
     default:
       return [];
   }
+}
+
+/** The name a target or argument spells: an identifier, or a string with plain content. */
+function spelledName(node: SyntaxNode | null | undefined): string | null {
+  if (node?.type === 'identifier') return rBareName(node.text);
+  return node ? plainStringText(node) : null;
+}
+
+/** The two sides of `target <- value`, `=`, `<<-`, `->` and `->>`; null for any other node. */
+function assignmentSides(
+  node: SyntaxNode,
+): { operator: string; target: SyntaxNode; value: SyntaxNode } | null {
+  if (node.type !== 'binary_operator') return null;
+  const operator = node.childForFieldName('operator')?.text ?? '';
+  const rightward = operator === '->' || operator === '->>';
+  if (!rightward && operator !== '<-' && operator !== '=' && operator !== '<<-') return null;
+  const target = node.childForFieldName(rightward ? 'rhs' : 'lhs');
+  const value = node.childForFieldName(rightward ? 'lhs' : 'rhs');
+  return target === null || value === null ? null : { operator, target, value };
+}
+
+/** The name and value an assignment, `assign` or `delayedAssign` gives a variable, else null. */
+function variableBinding(
+  node: SyntaxNode,
+): { name: string; value: SyntaxNode | null; outward: boolean } | null {
+  const sides = assignmentSides(node);
+  if (sides !== null) {
+    const name = spelledName(sides.target);
+    const outward = sides.operator === '<<-' || sides.operator === '->>';
+    return name === null ? null : { name, value: sides.value, outward };
+  }
+  if (node.type !== 'call') return null;
+  const callee = rCalleeIn(node, 'base');
+  const list = node.childForFieldName('arguments');
+  if (list === null || (callee !== 'assign' && callee !== 'delayedAssign')) return null;
+  const matched = matchedIn(list, callee === 'assign' ? ASSIGN_FORMALS : DELAYED_ASSIGN_FORMALS);
+  const nameNode = matched('x');
+  const name = nameNode ? plainStringText(nameNode) : null;
+  return name === null ? null : { name, value: matched('value') ?? null, outward: false };
+}
+
+/**
+ * Per frame (node id of a function or block), the variables that stand for that frame's own
+ * environment: the frame binds the name, every binding of it there is a bare `environment()`, and
+ * it is neither a formal nor a `for` variable. A name that `<<-` or `->>` gives anything else,
+ * anywhere in the file, is left out. Writes through the variable (`v$x <- 1`) are not bindings of
+ * it. One linear pass with an explicit stack.
+ */
+export function rEnvironmentAliases(
+  root: SyntaxNode,
+  blockScopes: ReadonlySet<number>,
+): ReadonlyMap<number, ReadonlySet<string>> {
+  // Per frame, per name: whether every binding seen so far is `environment()`.
+  const frames = new Map<number, Map<string, boolean>>();
+  const rebound = new Set<string>();
+  const record = (frame: number, name: string, isEnvironment: boolean): void => {
+    let names = frames.get(frame);
+    if (names === undefined) frames.set(frame, (names = new Map()));
+    names.set(name, isEnvironment && names.get(name) !== false);
+  };
+  const pending = [{ node: root, frame: root.id }];
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    const { node } = item;
+    const frame =
+      node.type === 'function_definition' || blockScopes.has(node.id) ? node.id : item.frame;
+    if (node.type === 'function_definition') {
+      for (const parameter of node.childForFieldName('parameters')?.namedChildren ?? []) {
+        const name = spelledName(parameter.childForFieldName('name'));
+        if (name !== null) record(frame, name, false);
+      }
+    } else if (node.type === 'for_statement') {
+      const name = spelledName(node.childForFieldName('variable'));
+      if (name !== null) record(frame, name, false);
+    } else {
+      const binding = variableBinding(node);
+      if (binding !== null) {
+        const isEnvironment = isCurrentEnvironment(binding.value);
+        if (!binding.outward) record(frame, binding.name, isEnvironment);
+        else if (!isEnvironment) rebound.add(binding.name);
+      }
+    }
+    for (const child of node.namedChildren) pending.push({ node: child, frame });
+  }
+  const aliases = new Map<number, ReadonlySet<string>>();
+  for (const [frame, names] of frames) {
+    const held = [...names].filter(([name, only]) => only && !rebound.has(name));
+    if (held.length > 0) aliases.set(frame, new Set(held.map(([name]) => name)));
+  }
+  return aliases;
+}
+
+/** `$name`, `$"name"` or `[["name"]]` on one of `aliases`: the name written, else null. */
+function aliasMemberName(target: SyntaxNode, aliases: ReadonlySet<string>): string | null {
+  let base: SyntaxNode | null;
+  let member: SyntaxNode | null | undefined;
+  if (target.type === 'extract_operator') {
+    if (target.childForFieldName('operator')?.text !== '$') return null;
+    base = target.childForFieldName('lhs');
+    member = target.childForFieldName('rhs');
+  } else if (target.type === 'subset2') {
+    base = target.childForFieldName('function');
+    const args =
+      target
+        .childForFieldName('arguments')
+        ?.namedChildren.filter((child) => child.type === 'argument') ?? [];
+    const index = args.length === 1 ? args[0].childForFieldName('value') : null;
+    // `e[[x]]` names whatever `x` holds.
+    member = index?.type === 'string' ? index : null;
+  } else {
+    return null;
+  }
+  if (base?.type !== 'identifier' || !aliases.has(rBareName(base.text))) return null;
+  return spelledName(member);
+}
+
+/**
+ * What `e$name <- value` or `e[["name"]] <- value` binds when `e` stands for the frame it is
+ * written in. A constant or `NULL` is not a function.
+ */
+export function rAliasWriteBindings(
+  node: SyntaxNode,
+  aliases: ReadonlySet<string>,
+): readonly RFrameBinding[] {
+  if (aliases.size === 0) return [];
+  const sides = assignmentSides(node);
+  if (sides === null || sides.operator === '<<-' || sides.operator === '->>') return [];
+  const { target, value } = sides;
+  if (value.type === 'null' || isRConstantValue(value)) return [];
+  const name = aliasMemberName(target, aliases);
+  return name === null ? [] : [{ name, value }];
 }
