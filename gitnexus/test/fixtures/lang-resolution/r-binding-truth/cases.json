@@ -1271,7 +1271,7 @@
   "name": "assign(envir=environment(), inherits=TRUE)",
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\nf <- function() {\n  assign(\"helper\", function() cat(\"CALLED:local\\n\"), envir = environment(), inherits = TRUE)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
   "r": "local",
-  "expect": 1
+  "expect": null
  },
  {
   "id": "183",
@@ -1439,7 +1439,7 @@
   "name": "base::assign(g) at function level, call and later in test_that",
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  base::assign(\"helper\", g)\n  test_that(\"t\", {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  })\n}\n",
   "r": "g",
-  "expect": 1
+  "expect": null
  },
  {
   "id": "207",
@@ -1720,5 +1720,222 @@
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  h <- function() e <<- new.env()\n  h()\n  e$helper <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
   "r": "outer",
   "expect": 1
+ },
+ {
+  "id": "247",
+  "name": "evalq(assign(g)) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  evalq(assign(\"helper\", g))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "248",
+  "name": "eval(quote(assign(g))) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  eval(quote(assign(\"helper\", g)))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "249",
+  "name": "do.call(\"assign\", list()) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  do.call(\"assign\", list(\"helper\", g))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "250",
+  "name": "do.call(assign, list()) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  do.call(assign, list(\"helper\", g))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "251",
+  "name": "g |> assign(x = \"helper\") before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  g |> assign(x = \"helper\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "252",
+  "name": "\"helper\" |> assign(g) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  \"helper\" |> assign(g)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "253",
+  "name": "is.function(assign(g)) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  is.function(assign(\"helper\", g))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "254",
+  "name": "is.null(assign(g)) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  is.null(assign(\"helper\", g))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "255",
+  "name": "nchar(class(assign(g))) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  nchar(class(assign(\"helper\", g)))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "256",
+  "name": "class(assign(g)) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  class(assign(\"helper\", g))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "257",
+  "name": "unbraced local(assign(g), envir = environment()) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  local(assign(\"helper\", g), envir = environment())\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "258",
+  "name": "r\"(helper)\" <- g before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  r\"(helper)\" <- g\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "259",
+  "name": "assign(r\"(helper)\", g) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  assign(r\"(helper)\", g)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "260",
+  "name": "assign(envir = sys.frame(sys.nframe())) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  assign(\"helper\", g, envir = sys.frame(sys.nframe()))\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "261",
+  "name": "assign(inherits = k) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  k <- TRUE\n  assign(\"helper\", g, inherits = k)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "262",
+  "name": "assign(inherits = TRUE) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  assign(\"helper\", g, inherits = TRUE)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "263",
+  "name": "helper <<- g before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  helper <<- g\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "264",
+  "name": "g ->> helper before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  g ->> helper\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "265",
+  "name": "backticked literal before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  `helper` <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": null
+ },
+ {
+  "id": "266",
+  "name": "base::assign across test_that, quoted binding in the enclosing function",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  \"helper\" <- function() cat(\"CALLED:local\\n\")\n  test_that(\"t\", {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  })\n}\n",
+  "r": "local",
+  "expect": null
+ },
+ {
+  "id": "267",
+  "name": "assign(envir = environment()) across test_that",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  assign(\"helper\", g, envir = environment())\n  test_that(\"t\", {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  })\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "268",
+  "name": "base::assign, call and later literal in a nested function",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  base::assign(\"helper\", g)\n  k <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  k()\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "269",
+  "name": "base::assign and call in test_that, later literal in the enclosing function",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  test_that(\"t\", {\n    base::assign(\"helper\", g)\n    helper()\n  })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "270",
+  "name": "\"`helper`\" <- g before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  \"`helper`\" <- g\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "271",
+  "name": "assign(\"`helper`\", g) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  assign(\"`helper`\", g)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "272",
+  "name": "evalq(assign(g), new.env()) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  evalq(assign(\"helper\", g), new.env())\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "273",
+  "name": "do.call(envir = new.env()) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  do.call(\"assign\", list(\"helper\", g), envir = new.env())\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "274",
+  "name": "nm |> assign(\"helper\", environment()) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  nm <- \"other\"\n  nm |> assign(\"helper\", environment())\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "275",
+  "name": "top-level helper <- memoise::memoise(helper), call in a nested function",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nhelper <- memoise::memoise(helper)\nf <- function() {\n  k <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  k()\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "276",
+  "name": "earlier local literal then helper <<- g",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  helper <- function() cat(\"CALLED:local\\n\")\n  helper <<- g\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": 4
+ },
+ {
+  "id": "277",
+  "name": "base::assign, later literal, then call before a local in test_that",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  base::assign(\"helper\", g)\n  helper <- function() cat(\"CALLED:local\\n\")\n  test_that(\"t\", {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  })\n}\n",
+  "r": "local",
+  "expect": 5
  }
 ]

@@ -571,6 +571,8 @@ export function rAssignCallBinding(call: SyntaxNode): RAssignBinding | null {
   if (callee?.type !== 'identifier') return null;
   const delayed = callee.text === 'delayedAssign';
   if (!delayed && callee.text !== 'assign') return null;
+  // `nm |> assign("lit", v)` binds the name `nm` holds, not `lit`.
+  if (rPipedInput(call) !== null) return null;
   const list = call.childForFieldName('arguments');
   if (list === null) return null;
   const formals = delayed ? DELAYED_ASSIGN_FORMALS : ASSIGN_FORMALS;
@@ -602,20 +604,36 @@ export function isCurrentEnvironment(node: SyntaxNode | null): boolean {
  * Which `assign`, `delayedAssign` and `list2env` calls of a tree act on the frame they are written
  * in. `binds`: R binds the name there, so it is a lexical name or a definition and an earlier
  * binding for the calls after it. `mints`: the call also gets a definition node, a stricter set.
+ * `earlier`: every call that binds there, whether or not only the call-before-local rule reads it.
+ * `piped` gives the left-hand side of each call that is the right-hand side of `|>`.
  */
 interface RFrameCalls {
   readonly binds: ReadonlySet<number>;
   readonly mints: ReadonlySet<number>;
+  readonly earlier: ReadonlySet<number>;
+  readonly piped: ReadonlyMap<number, SyntaxNode>;
 }
 
 /** Whether the code at a node binds in the frame that holds it, per question. */
 interface RRunPosition {
   readonly binds: boolean;
   readonly mints: boolean;
+  /** The code binds there, but only the call-before-local rule may read it. */
+  readonly earlier: boolean;
 }
 
-const IN_FRAME: RRunPosition = { binds: true, mints: true };
-const ELSEWHERE: RRunPosition = { binds: false, mints: false };
+const IN_FRAME: RRunPosition = { binds: true, mints: true, earlier: false };
+const ELSEWHERE: RRunPosition = { binds: false, mints: false, earlier: false };
+const nameOnly = ({ binds, earlier }: RRunPosition): RRunPosition => ({
+  binds,
+  mints: false,
+  earlier,
+});
+const earlierOnly = ({ binds, earlier }: RRunPosition): RRunPosition => ({
+  binds: false,
+  mints: false,
+  earlier: binds || earlier,
+});
 
 const BINDING_CALLEES: ReadonlySet<string> = new Set([
   'assign',
@@ -630,6 +648,9 @@ const BINDING_CALLEES: ReadonlySet<string> = new Set([
   'makeActiveBinding',
   'base::makeActiveBinding',
   'base:::makeActiveBinding',
+  'do.call',
+  'base::do.call',
+  'base:::do.call',
 ]);
 
 /** Callees that evaluate any argument in place: the name is bound, but no definition is minted. */
@@ -649,6 +670,49 @@ const UNEVALUATING_OPERATORS: ReadonlySet<string> = new Set(['~', '|>', '%>%']);
 
 /** `local`'s formals, in order (base package). */
 const LOCAL_FORMALS: readonly string[] = ['expr', 'envir'];
+/** `eval`'s and `evalq`'s formals, in order (base package). */
+const EVAL_FORMALS: readonly string[] = ['expr', 'envir', 'enclos'];
+
+/** Base callees that evaluate their arguments here, read by the call-before-local rule only. */
+const EARLIER_CALLEES: ReadonlySet<string> = new Set(['is.function', 'is.null', 'nchar', 'class']);
+
+/**
+ * Whether the argument's value runs in this frame for a callee that only the call-before-local rule
+ * reads: one of {@link EARLIER_CALLEES}, `evalq(code)` with no `envir`, or an unbraced
+ * `local(code, envir = environment())`.
+ */
+function runsEarlierHere(call: SyntaxNode, list: SyntaxNode, argument: SyntaxNode): boolean {
+  const name = rCalleeIn(call, 'base');
+  if (name === undefined) return false;
+  if (EARLIER_CALLEES.has(name)) return true;
+  if (name !== 'evalq' && name !== 'local') return false;
+  const formals = name === 'evalq' ? EVAL_FORMALS : LOCAL_FORMALS;
+  if (getRMatchedArgument(list, formals, 'expr')?.id !== argument.id) return false;
+  const envir = getRMatchedArgument(list, formals, 'envir');
+  if (name === 'evalq') return envir === null;
+  return (
+    argument.childForFieldName('value')?.type !== 'braced_expression' &&
+    isCurrentEnvironment(envir?.childForFieldName('value') ?? null)
+  );
+}
+
+/** The `code` of `eval(quote(code))` with no `envir`, which R runs in this frame, else null. */
+function evaluatedQuote(
+  call: SyntaxNode,
+  list: SyntaxNode,
+  argument: SyntaxNode,
+): SyntaxNode | null {
+  const value = argument.childForFieldName('value');
+  if (rCalleeIn(call, 'base') !== 'eval' || value?.type !== 'call') return null;
+  if (rCalleeIn(value, 'base') !== 'quote') return null;
+  if (getRMatchedArgument(list, EVAL_FORMALS, 'expr')?.id !== argument.id) return null;
+  if (getRMatchedArgument(list, EVAL_FORMALS, 'envir') !== null) return null;
+  const quoted =
+    value
+      .childForFieldName('arguments')
+      ?.namedChildren.filter((child) => child.type === 'argument') ?? [];
+  return quoted.length === 1 ? (quoted[0].childForFieldName('value') ?? null) : null;
+}
 
 const BLOCK_SCOPE_CALLEES: ReadonlySet<string> = new Set(R_BLOCK_SCOPE_CALLS);
 
@@ -679,9 +743,27 @@ function argumentPosition(
     return position;
   }
   const name = rCalleeIn(call, 'base', 'utils');
-  return name !== undefined && NAME_ONLY_CALLEES.has(name)
-    ? { binds: position.binds, mints: false }
-    : ELSEWHERE;
+  if (name !== undefined && NAME_ONLY_CALLEES.has(name)) return nameOnly(position);
+  return runsEarlierHere(call, list, argument) ? earlierOnly(position) : ELSEWHERE;
+}
+
+/** The position of `child`, an operand of an operator or the content of parentheses. */
+function operandPosition(
+  node: SyntaxNode,
+  child: SyntaxNode,
+  position: RRunPosition,
+): RRunPosition {
+  const operator = node.childForFieldName('operator')?.text ?? '';
+  // `v |> assign(..)` runs the call, with `v` as its first unnamed argument.
+  if (
+    operator === '|>' &&
+    child.type === 'call' &&
+    node.childForFieldName('rhs')?.id === child.id &&
+    rCalleeIn(child, 'base') === 'assign'
+  ) {
+    return earlierOnly(position);
+  }
+  return UNEVALUATING_OPERATORS.has(operator) ? ELSEWHERE : nameOnly(position);
 }
 
 /** The position of `child`, a direct child of `node`. */
@@ -703,9 +785,7 @@ function childPosition(node: SyntaxNode, child: SyntaxNode, position: RRunPositi
     case 'binary_operator':
     case 'unary_operator':
     case 'parenthesized_expression':
-      return UNEVALUATING_OPERATORS.has(node.childForFieldName('operator')?.text ?? '')
-        ? ELSEWHERE
-        : { binds: position.binds, mints: false };
+      return operandPosition(node, child, position);
     default:
       return ELSEWHERE;
   }
@@ -722,10 +802,17 @@ function frameCallsOf(tree: SyntaxNode['tree']): RFrameCalls {
   if (known !== undefined) return known;
   const binds = new Set<number>();
   const mints = new Set<number>();
+  const earlier = new Set<number>();
+  const piped = new Map<number, SyntaxNode>();
   const pending = [{ node: tree.rootNode as SyntaxNode, position: IN_FRAME }];
   for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
     const { node, position } = item;
     if (node.type !== 'call') {
+      if (node.type === 'binary_operator' && node.childForFieldName('operator')?.text === '|>') {
+        const lhs = node.childForFieldName('lhs');
+        const rhs = node.childForFieldName('rhs');
+        if (lhs !== null && rhs?.type === 'call') piped.set(rhs.id, lhs);
+      }
       for (const child of node.namedChildren) {
         pending.push({ node: child, position: childPosition(node, child, position) });
       }
@@ -736,6 +823,7 @@ function frameCallsOf(tree: SyntaxNode['tree']): RFrameCalls {
       if (BINDING_CALLEES.has(callee.text)) {
         if (position.binds) binds.add(node.id);
         if (position.mints) mints.add(node.id);
+        if (position.binds || position.earlier) earlier.add(node.id);
       }
       pending.push({ node: callee, position: ELSEWHERE });
     }
@@ -743,10 +831,15 @@ function frameCallsOf(tree: SyntaxNode['tree']): RFrameCalls {
     for (const argument of list?.namedChildren ?? []) {
       const value = argument.type === 'argument' ? argument.childForFieldName('value') : null;
       if (list === null || value === null) continue;
-      pending.push({ node: value, position: argumentPosition(node, list, argument, position) });
+      const quoted = evaluatedQuote(node, list, argument);
+      pending.push(
+        quoted === null
+          ? { node: value, position: argumentPosition(node, list, argument, position) }
+          : { node: quoted, position: earlierOnly(position) },
+      );
     }
   }
-  const found = { binds, mints };
+  const found = { binds, mints, earlier, piped };
   frameCalls.set(tree, found);
   return found;
 }
@@ -761,6 +854,20 @@ function frameCallsOf(tree: SyntaxNode['tree']): RFrameCalls {
  */
 export function rAssignBindsName(call: SyntaxNode): boolean {
   return frameCallsOf(call.tree).binds.has(call.id);
+}
+
+/**
+ * Whether such a call binds in this frame for the call-before-local rule: every call
+ * {@link rAssignBindsName} accepts, and those in `evalq`, `eval(quote(..))`, a `|>` stage,
+ * `local(.., envir = environment())` or an argument of {@link EARLIER_CALLEES}.
+ */
+export function rAssignBindsEarlier(call: SyntaxNode): boolean {
+  return frameCallsOf(call.tree).earlier.has(call.id);
+}
+
+/** The left-hand side `|>` feeds to `call`, or null when `call` is not a pipe stage. */
+export function rPipedInput(call: SyntaxNode): SyntaxNode | null {
+  return frameCallsOf(call.tree).piped.get(call.id) ?? null;
 }
 
 /**

@@ -4,22 +4,21 @@ import type { UnqualifiedCallResolution } from '../../scope-resolution/contract/
 import type { ScopeResolutionIndexes } from '../../model/scope-resolution-indexes.js';
 import { lookupNameClaim } from '../../scope-resolution/scope/walkers.js';
 import { R_BLOCK_SCOPE_CALLS } from './block-scope.js';
-import {
-  isLexicalAssignment,
-  isRConstantValue,
-  rAssignmentBase,
-  rBoundName,
-} from './assignment.js';
+import { isLexicalAssignment, isRConstantValue, rAssignmentBase } from './assignment.js';
 import { rBareName } from './bare-name.js';
 import { rEagerWrapperOf } from './eager-wrappers.js';
 import {
-  rAssignBindsName,
+  rAssignBindsEarlier,
   rAssignCallBinding,
   rAssignMintsDefinition,
   rList2EnvBindings,
-  plainStringText,
 } from './naming-argument.js';
-import { rAliasWriteBindings, rEnvironmentAliases, rUnmodelledBindings } from './frame-bindings.js';
+import {
+  rAliasWriteBindings,
+  rEnvironmentAliases,
+  rQuotedName,
+  rUnmodelledBindings,
+} from './frame-bindings.js';
 import { moduleFunctionDefsByName, pickRepeatedModuleDef } from './repeated-functions.js';
 
 /**
@@ -164,12 +163,24 @@ export interface RUnknownBinding {
   readonly frame: string;
   /** The bound name, without backticks. */
   readonly name: string;
-  /** Where the binding is complete: the end of the construct, or the frame start for a formal. */
+  /**
+   * Where the binding is complete: the end of the construct, the frame start for a formal, or the
+   * literal's own start for a backticked function literal.
+   */
   readonly line: number;
   readonly col: number;
+  /** `<<-` or `->>`: it writes outward, so an earlier literal of the frame keeps the call. */
+  readonly outward?: true;
 }
 
-type Binding = { readonly name: string; readonly at: SyntaxNode['startPosition'] };
+type Binding = {
+  readonly name: string;
+  readonly at: SyntaxNode['startPosition'];
+  readonly outward?: true;
+};
+
+/** A name R can write without backticks. */
+const SYNTACTIC_NAME = /^(?:\p{L}|\.(?!\p{N}))[\p{L}\p{N}._]*$/u;
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -188,7 +199,7 @@ function callBindingsOf(
   const binding = rAssignCallBinding(call);
   const entries =
     binding === null ? [...rList2EnvBindings(call), ...rUnmodelledBindings(call, aliases)] : [];
-  if ((binding === null && entries.length === 0) || !rAssignBindsName(call)) return [];
+  if ((binding === null && entries.length === 0) || !rAssignBindsEarlier(call)) return [];
   const at = call.endPosition;
   if (binding === null) {
     // A constant or `NULL` is not a function.
@@ -202,6 +213,8 @@ function callBindingsOf(
     defined.assignCalls.push(positionKey(call));
     return [];
   }
+  // `assign("`helper`", g)` does not bind what `helper()` looks up.
+  if (binding.name.includes('`')) return [];
   return literal || isLexicalAssignment(binding.value) ? [{ name: binding.name, at }] : [];
 }
 
@@ -231,24 +244,30 @@ function bindingsOf(
   if (node.type !== 'binary_operator') return [];
   const operator = node.childForFieldName('operator')?.text;
   const leftward = operator === '<-' || operator === '=';
-  if (!leftward && operator !== '->' && operator !== '<<-') return [];
-  const target = node.childForFieldName(operator === '->' ? 'rhs' : 'lhs');
-  const value = node.childForFieldName(operator === '->' ? 'lhs' : 'rhs');
+  const rightward = operator === '->' || operator === '->>';
+  const outward = operator === '<<-' || operator === '->>' ? true : undefined;
+  if (!leftward && !rightward && operator !== '<<-') return [];
+  const target = node.childForFieldName(rightward ? 'rhs' : 'lhs');
+  const value = node.childForFieldName(rightward ? 'lhs' : 'rhs');
   if (target === null || value === null) return [];
-  if (value.type === 'function_definition' && operator !== '->' && target.type === 'identifier') {
-    defined.names.add(rBareName(target.text));
-    return [];
+  if (value.type === 'function_definition' && !rightward && target.type === 'identifier') {
+    const bare = rBareName(target.text);
+    defined.names.add(bare);
+    // A backticked literal's definition keeps the backticks, so `helper()` may not find it. It is
+    // recorded where it starts: a lookup that does find the literal still takes it.
+    return bare !== target.text && SYNTACTIC_NAME.test(bare)
+      ? [{ name: bare, at: node.startPosition, outward }]
+      : [];
   }
-  // `<<-` assigns outward; a constant or `NULL` is not a function.
-  if (operator === '<<-' || value.type === 'null' || isRConstantValue(value)) return [];
+  // A constant or `NULL` is not a function.
+  if (value.type === 'null' || isRConstantValue(value)) return [];
   // A quoted function literal has no definition node, so it is recorded here too.
-  const name =
-    target.type === 'identifier'
-      ? rBoundName(node)
-      : target.type === 'string'
-        ? plainStringText(target)
-        : complexTargetName(target);
-  return name === null ? [] : [{ name, at: node.endPosition }];
+  let name: string | null = null;
+  if (target.type === 'identifier') name = rBareName(target.text);
+  else if (target.type === 'string') name = rQuotedName(target);
+  // `x$a <<- v` writes an outer `x`, which is not read.
+  else if (outward === undefined) name = complexTargetName(target);
+  return name === null ? [] : [{ name, at: node.endPosition, outward }];
 }
 
 /** The variable a complex target (`x$a`, `x[[i]]`, `names(x)`) writes, or null. */
@@ -289,8 +308,10 @@ export function rUnknownBindings(
       name,
       at: node.endPosition,
     }));
-    for (const { name, at } of [...outside, ...written, ...bindingsOf(node, defined, held)]) {
-      found.push({ frame, name: rBareName(name), line: at.row + 1, col: at.column });
+    const made: readonly Binding[] = [...outside, ...written, ...bindingsOf(node, defined, held)];
+    for (const { name, at, outward } of made) {
+      const binding = { frame, name: rBareName(name), line: at.row + 1, col: at.column };
+      found.push(outward ? { ...binding, outward } : binding);
     }
     for (const child of node.namedChildren) pending.push({ node: child, frame, held });
   }
@@ -369,6 +390,96 @@ function latest<T>(items: readonly T[], at: (item: T) => Position): T | undefine
 
 const NO_POSITION: Position = { startLine: 0, startCol: 0 };
 
+type Literal = { readonly def: SymbolDefinition };
+
+/**
+ * What a frame's own bindings of a name give a call, reading those before `cutoff` (all of them
+ * when it is undefined): `UNKNOWN` when the latest one has no definition node, else the latest
+ * literal, else `undefined` for no binding. A `<<-` or `->>` counts only with no literal there.
+ */
+function frameBinding(
+  unknown: readonly RUnknownBinding[],
+  literals: readonly Literal[],
+  cutoff: Position | undefined,
+): UnqualifiedCallResolution | undefined {
+  const literal = latest(
+    literals.filter((b) => cutoff === undefined || startsAtOrBefore(b.def, cutoff)),
+    (b) => b.def.declarationRange ?? NO_POSITION,
+  );
+  const unread = latest(
+    unknown.filter(
+      (b) =>
+        (cutoff === undefined || isAtOrBefore(b.line, b.col, cutoff)) &&
+        !(b.outward === true && literal !== undefined),
+    ),
+    (b) => ({ startLine: b.line, startCol: b.col }),
+  );
+  if (unread !== undefined) {
+    const at = literal?.def.declarationRange ?? NO_POSITION;
+    if (literal === undefined || !isAtOrBefore(unread.line, unread.col, at)) return UNKNOWN;
+  }
+  return literal === undefined ? undefined : { kind: 'resolved', definition: literal.def };
+}
+
+/** The unknown bindings of `name` in the function or block `scope`. */
+function unknownIn(filePath: string, scope: Scope, name: string): readonly RUnknownBinding[] {
+  const frame = `${scope.range.startLine}:${scope.range.startCol}`;
+  return unknownBindingsByFile.get(filePath)?.get(bindingKey(frame, rBareName(name))) ?? [];
+}
+
+/** The function literals `scope` itself binds `name` to. */
+function literalsIn(scope: Scope, name: string, scopes: ScopeResolutionIndexes): Literal[] {
+  const claim = lookupNameClaim(scope.id, name, scopes, { purpose: 'value', callee: true });
+  if (claim.scope?.id !== scope.id) return [];
+  return claim.bindings.filter((b) => b.origin === 'local' && b.def.type === 'Function');
+}
+
+/**
+ * Whether an enclosing function or block above `frame`, short of the file, binds `name` with no
+ * definition node where the outward lookup would skip it. The walk stops at the first one that
+ * binds the name at all. A block reads its surroundings as of where it starts; a function body runs
+ * when called, so it reads all of them.
+ */
+function enclosedByUnknownBinding(
+  filePath: string,
+  frame: Scope,
+  name: string,
+  scopes: ScopeResolutionIndexes,
+): boolean {
+  for (let child = frame; child.parent !== null; ) {
+    const scope = scopes.scopeTree.getScope(child.parent);
+    if (scope === undefined || scope.kind === 'Module') return false;
+    const found = frameBinding(
+      unknownIn(filePath, scope, name),
+      literalsIn(scope, name, scopes),
+      child.kind === 'Function' ? undefined : child.range,
+    );
+    if (found !== undefined) return found === UNKNOWN;
+    child = scope;
+  }
+  return false;
+}
+
+/**
+ * Whether a block between the call and `frame` binds the name with no definition node before the
+ * call runs. Those blocks hold no literal of the name, or `frame` would not be the claiming scope.
+ */
+function blockBindsBeforeCall(
+  callScope: Scope,
+  frame: Scope,
+  name: string,
+  start: Position,
+  scopes: ScopeResolutionIndexes,
+): boolean {
+  let cutoff = start;
+  for (let s: Scope | undefined = callScope; s !== undefined && s.id !== frame.id; ) {
+    if (frameBinding(unknownIn(callScope.filePath, s, name), [], cutoff) === UNKNOWN) return true;
+    cutoff = s.range;
+    s = s.parent === null ? undefined : scopes.scopeTree.getScope(s.parent);
+  }
+  return false;
+}
+
 /**
  * The binding of a call outward from `frame`, the scope that holds a local the call does not
  * reach. `unknown` when this file has nothing there.
@@ -381,6 +492,7 @@ function resolveOutward(
   scopes: ScopeResolutionIndexes,
 ): UnqualifiedCallResolution {
   if (frame.parent === null) return UNKNOWN;
+  if (enclosedByUnknownBinding(callScope.filePath, frame, site.name, scopes)) return UNKNOWN;
   const outward = lookupNameClaim(frame.parent, site.name, scopes, {
     // A block evaluates in place, so the outer name is read as of where the block starts; a
     // function body runs when called, after its surroundings are set up.
@@ -446,11 +558,7 @@ export function resolveLocalCallBeforeDefinition(
     s = s.parent === null ? undefined : scopes.scopeTree.getScope(s.parent);
   }
   const locals = claim.bindings.filter((b) => b.origin === 'local' && b.def.type === 'Function');
-  const frameKey = `${frame.range.startLine}:${frame.range.startCol}`;
-  const unknown =
-    unknownBindingsByFile
-      .get(callScope.filePath)
-      ?.get(bindingKey(frameKey, rBareName(site.name))) ?? [];
+  const unknown = unknownIn(callScope.filePath, frame, site.name);
   if (
     nested ||
     orderUnsafeByFile.get(callScope.filePath)?.has(`${start.startLine}:${start.startCol}`)
@@ -469,20 +577,8 @@ export function resolveLocalCallBeforeDefinition(
   }
   if (locals.every((b) => startsAtOrBefore(b.def, start))) return undefined;
 
-  const unknownBefore = latest(
-    unknown.filter((b) => isAtOrBefore(b.line, b.col, start)),
-    (b) => ({ startLine: b.line, startCol: b.col }),
-  );
-  const literalBefore = latest(
-    locals.filter((b) => startsAtOrBefore(b.def, start)),
-    (b) => b.def.declarationRange ?? NO_POSITION,
-  );
-  if (unknownBefore !== undefined) {
-    const at = literalBefore?.def.declarationRange ?? NO_POSITION;
-    if (literalBefore === undefined || !isAtOrBefore(unknownBefore.line, unknownBefore.col, at)) {
-      return UNKNOWN;
-    }
-  }
-  if (literalBefore !== undefined) return { kind: 'resolved', definition: literalBefore.def };
+  if (blockBindsBeforeCall(callScope, frame, site.name, start, scopes)) return UNKNOWN;
+  const before = frameBinding(unknown, locals, start);
+  if (before !== undefined) return before;
   return resolveOutward(site, callScope, frame, start, scopes);
 }
