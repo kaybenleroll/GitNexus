@@ -12,6 +12,7 @@ import {
   rAssignCallBinding,
   rAssignMintsDefinition,
   rList2EnvBindings,
+  R_EARLIER_BRACED_CALLEES,
 } from './naming-argument.js';
 import {
   rAliasWriteBindings,
@@ -64,6 +65,7 @@ const IN_PLACE_BRACED_CALLEES: ReadonlySet<string> = new Set([
   'suppressWarnings',
   'suppressMessages',
   'invisible',
+  ...R_EARLIER_BRACED_CALLEES,
 ]);
 
 /** The bare callee name of `call` (`pkg::f` gives `f`), or `undefined` for any other callee. */
@@ -111,7 +113,8 @@ const positionKey = (node: SyntaxNode): string =>
 
 /**
  * The `line:column` keys of every call anchor under `root` whose run order may differ from its
- * textual order: any call below a `for`/`while`/`repeat`, a parameter default, a formula (`~`),
+ * textual order: any call below a `while`/`repeat` or in the variable or body of a `for` (its
+ * sequence runs once, first), a parameter default, a formula (`~`),
  * an argument of a deferred-evaluation callee (`on.exit`, `defer`, `quote`, `reactive`,
  * `observe`, `render*`, a `tryCatch(finally =)` that is not the last argument, the value of
  * `delayedAssign`), or a braced argument of a call that is neither a block-scope call nor
@@ -134,10 +137,15 @@ export function rOrderUnsafeCallKeys(root: SyntaxNode): Set<string> {
         node.childForFieldName('operator')?.type === '~') ||
       (node.type === 'argument' && isDeferredArgument(node));
     const defaultValue = node.type === 'parameter' ? node.childForFieldName('default') : null;
+    // A `for` sequence runs once, before the loop: it keeps the position of the statement.
+    const sequence = node.type === 'for_statement' ? node.childForFieldName('sequence') : null;
     for (const child of node.namedChildren) {
       pending.push({
         node: child,
-        unsafe: unsafe || opensUnsafe || (defaultValue !== null && child.id === defaultValue.id),
+        unsafe:
+          unsafe ||
+          (opensUnsafe && child.id !== sequence?.id) ||
+          (defaultValue !== null && child.id === defaultValue.id),
       });
     }
   }
@@ -226,8 +234,10 @@ function bindingsOf(
 ): readonly Binding[] {
   if (node.type === 'call') return callBindingsOf(node, defined, aliases);
   if (node.type === 'for_statement') {
+    // The variable is bound once the sequence has run: `for (f in f())` calls the outer `f`.
     const variable = node.childForFieldName('variable');
-    return variable === null ? [] : [{ name: variable.text, at: variable.endPosition }];
+    const at = node.childForFieldName('sequence')?.endPosition ?? variable?.endPosition;
+    return variable === null || at === undefined ? [] : [{ name: variable.text, at }];
   }
   if (node.type === 'function_definition') {
     const formals: Binding[] = [];

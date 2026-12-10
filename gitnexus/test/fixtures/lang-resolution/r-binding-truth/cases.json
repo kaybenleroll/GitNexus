@@ -1411,14 +1411,14 @@
   "name": "capture.output() braces before a later literal",
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  capture.output({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
   "r": "outer",
-  "expect": 5
+  "expect": 1
  },
  {
   "id": "203",
   "name": "expect_equal() braces before a later literal",
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  expect_equal({ helper() }, 1)\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
   "r": "outer",
-  "expect": 5
+  "expect": 1
  },
  {
   "id": "204",
@@ -1432,7 +1432,7 @@
   "name": "for header before a later literal",
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  for (i in helper()) 1\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
   "r": "outer",
-  "expect": 5
+  "expect": 1
  },
  {
   "id": "206",
@@ -1460,7 +1460,7 @@
   "name": "expect_snapshot() braces before a later literal",
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  expect_snapshot({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
   "r": "outer",
-  "expect": 5
+  "expect": 1
  },
  {
   "id": "210",
@@ -1937,5 +1937,152 @@
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  base::assign(\"helper\", g)\n  helper <- function() cat(\"CALLED:local\\n\")\n  test_that(\"t\", {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  })\n}\n",
   "r": "local",
   "expect": 5
+ },
+ {
+  "id": "278",
+  "name": "suppressPackageStartupMessages() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  suppressPackageStartupMessages({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "279",
+  "name": "withCallingHandlers() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  withCallingHandlers({ helper() }, warning = function(w) 1)\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "280",
+  "name": "stopifnot() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  stopifnot({ helper(); TRUE })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "281",
+  "name": "list() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  x <- list({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "282",
+  "name": "switch() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  x <- switch(\"a\", a = { helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "283",
+  "name": "eval() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  x <- eval({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "284",
+  "name": "eval(envir = new.env()) braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  x <- eval({ helper() }, new.env())\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "285",
+  "name": "expect_equal() second argument braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  expect_equal(NULL, { helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "286",
+  "name": "expect_true() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  expect_true({ helper(); TRUE })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "287",
+  "name": "capture_output() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  capture_output({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "288",
+  "name": "for (helper in helper()) before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  for (helper in helper()) 1\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "289",
+  "name": "assign() in expect_true() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  expect_true({ assign(\"helper\", g); TRUE })\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "290",
+  "name": "assign() in expect_equal() second argument braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  expect_equal(1, { assign(\"helper\", g); 1 })\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "291",
+  "name": "assign() in capture_output() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  capture_output({ assign(\"helper\", g) })\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "292",
+  "name": "assign() in suppressPackageStartupMessages() braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  suppressPackageStartupMessages({ assign(\"helper\", g) })\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "293",
+  "name": "assign() in eval(envir = new.env()) braces before a later literal",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  eval({ assign(\"helper\", g) }, new.env())\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "294",
+  "name": "user wrapper that does not run its braces",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nw <- function(code) NULL\nf <- function() {\n  w({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "not called",
+  "expect": 6
+ },
+ {
+  "id": "295",
+  "name": "on.exit() braces",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  on.exit({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local2",
+  "expect": 5
+ },
+ {
+  "id": "296",
+  "name": "reactive() braces",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nreactive <- function(x) NULL\nf <- function() {\n  reactive({ helper() })\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "not called",
+  "expect": 6
+ },
+ {
+  "id": "297",
+  "name": "control: is.function(assign(g)) after the call",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  helper()\n  is.function(assign(\"helper\", g))\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "298",
+  "name": "control: list2env(base::environment()) after the call",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  helper()\n  list2env(list(helper = g), base::environment())\n}\n",
+  "r": "outer",
+  "expect": 1
  }
 ]

@@ -677,6 +677,32 @@ const EVAL_FORMALS: readonly string[] = ['expr', 'envir', 'enclos'];
 const EARLIER_CALLEES: ReadonlySet<string> = new Set(['is.function', 'is.null', 'nchar', 'class']);
 
 /**
+ * Callees that run a braced argument in place, in written order. A binding inside it is made in the
+ * frame (for `eval`, inside `expr`). Each was run in R 4.6.1, the testthat ones with 3.3.2.
+ */
+export const R_EARLIER_BRACED_CALLEES: ReadonlySet<string> = new Set([
+  'capture.output',
+  'suppressPackageStartupMessages',
+  'withCallingHandlers',
+  'stopifnot',
+  'list',
+  'switch',
+  'eval',
+  'expect_equal',
+  'expect_true',
+  'expect_snapshot',
+  'capture_output',
+]);
+
+/** Whether `argument` is braces that one of {@link R_EARLIER_BRACED_CALLEES} runs. */
+function runsEarlierBraces(call: SyntaxNode, list: SyntaxNode, argument: SyntaxNode): boolean {
+  if (argument.childForFieldName('value')?.type !== 'braced_expression') return false;
+  const name = rCalleeIn(call, 'base', 'utils', 'testthat');
+  if (name === undefined || !R_EARLIER_BRACED_CALLEES.has(name)) return false;
+  return name !== 'eval' || getRMatchedArgument(list, EVAL_FORMALS, 'expr')?.id === argument.id;
+}
+
+/**
  * Whether the argument's value runs in this frame for a callee that only the call-before-local rule
  * reads: one of {@link EARLIER_CALLEES}, `evalq(code)` with no `envir`, or an unbraced
  * `local(code, envir = environment())`.
@@ -744,7 +770,9 @@ function argumentPosition(
   }
   const name = rCalleeIn(call, 'base', 'utils');
   if (name !== undefined && NAME_ONLY_CALLEES.has(name)) return nameOnly(position);
-  return runsEarlierHere(call, list, argument) ? earlierOnly(position) : ELSEWHERE;
+  return runsEarlierHere(call, list, argument) || runsEarlierBraces(call, list, argument)
+    ? earlierOnly(position)
+    : ELSEWHERE;
 }
 
 /** The position of `child`, an operand of an operator or the content of parentheses. */
