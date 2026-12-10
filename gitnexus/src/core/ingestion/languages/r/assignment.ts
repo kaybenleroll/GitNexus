@@ -13,6 +13,7 @@ import {
   rAssignCallBinding,
   rAssignMintsDefinition,
   rList2EnvBindings,
+  plainStringText,
 } from './naming-argument.js';
 
 const LEFT_ASSIGN_OPERATORS: ReadonlySet<string> = new Set(['<-', '<<-', '=']);
@@ -164,6 +165,10 @@ function lexicalAssignmentOf(node: SyntaxNode): string | null {
   if (target === null || value === null) return null;
   if (target.type === 'identifier') {
     return isLexicalAssignment(value) && target.text.length > 0 ? target.text : null;
+  }
+  // `"x" <- v` binds `x`, as `x <- v` does.
+  if (target.type === 'string') {
+    return isLexicalAssignment(value) ? plainStringText(target) : null;
   }
   // `x$a <- v`, `names(x) <- v`: R evaluates `x`, modifies it and binds the result to `x` here,
   // whatever the value. Not for `self`: writing a field of an R6 instance (`self$count <- 1`,

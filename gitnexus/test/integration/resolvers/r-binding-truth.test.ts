@@ -4,9 +4,10 @@
  * Fixture `r-binding-truth/cases.json`. Every snippet starts with an enclosing
  * `helper <- function()` and binds the name again by one of `assign`, `delayedAssign`,
  * `list2env`, `with(list())` or a local function literal, in one of many contexts. `r` records
- * what R 4.6.1 ran (`outer`, `local`, `identity`, `formal`, `error`, `not called`, joined with
- * `+`); `expect` is the 1-based line of the definition the one edge must reach, or null for no
- * edge. Where `expect` differs from `r` the difference is a known limit of the R support.
+ * what R 4.6.1 ran (`outer`, `local`, `identity`, `g` (the top-level `g`), `formal`, `error`,
+ * `not called`, joined with `+`); `expect` is the 1-based line of the definition the one edge must
+ * reach, or null for no edge. Where `expect` differs from `r` the difference is a known limit of
+ * the R support.
  *
  * Each snippet is a repository of its own, so same-named definitions of two snippets cannot join.
  */

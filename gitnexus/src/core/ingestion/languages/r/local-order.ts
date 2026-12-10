@@ -18,6 +18,7 @@ import {
   rAssignMintsDefinition,
   rList2EnvBindings,
   rUnmodelledAssignBinding,
+  plainStringText,
 } from './naming-argument.js';
 import { moduleFunctionDefsByName, pickRepeatedModuleDef } from './repeated-functions.js';
 
@@ -234,7 +235,13 @@ function bindingsOf(node: SyntaxNode, defined: Definitions): readonly Binding[] 
   }
   // `<<-` assigns outward; a constant or `NULL` is not a function.
   if (operator === '<<-' || value.type === 'null' || isRConstantValue(value)) return [];
-  const name = target.type === 'identifier' ? rBoundName(node) : complexTargetName(target);
+  // A quoted function literal has no definition node, so it is recorded here too.
+  const name =
+    target.type === 'identifier'
+      ? rBoundName(node)
+      : target.type === 'string'
+        ? plainStringText(target)
+        : complexTargetName(target);
   return name === null ? [] : [{ name, at: node.endPosition }];
 }
 
