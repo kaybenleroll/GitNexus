@@ -53,6 +53,20 @@ describe('R rename: a body assignment that may shadow the renamed function', () 
     expect(verdict(`helper <- function(v) v\n${source}`)).toBe('ambiguous_reference');
   });
 
+  it('refuses a quoted assignment target, which binds the name as the bare one does', () => {
+    expect(
+      verdict('helper <- function(v) v\nuse <- function(x) { "helper" <- g; helper(x) }'),
+    ).toBe('ambiguous_reference');
+  });
+
+  it('refuses assign() of a function literal with inherits = F, for the string that spells the name', () => {
+    expect(
+      verdict(
+        'helper <- function(v) v\nuse <- function(x) { assign("helper", function() 1, inherits = F); helper(x) }',
+      ),
+    ).toBe('unsupported_occurrence');
+  });
+
   it.each([
     ['a function literal', 'use <- function(x) { helper <- function(y) 1; helper(x) }'],
     ['a function literal, no call', 'use <- function(x) { helper <- function(y) 1; x }'],

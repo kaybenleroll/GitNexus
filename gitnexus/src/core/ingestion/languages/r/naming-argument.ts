@@ -526,8 +526,13 @@ function matchedValue(
   return getRMatchedArgument(list, formals, formal)?.childForFieldName('value') ?? null;
 }
 
+/** Whether `node` is written `FALSE` or `F`. A rebound `F` is not detected. */
+function isLiteralFalse(node: SyntaxNode): boolean {
+  return node.type === 'false' || (node.type === 'identifier' && node.text === 'F');
+}
+
 /** The text of a string literal with no escapes or interpolation, else null. */
-function plainStringText(node: SyntaxNode): string | null {
+export function plainStringText(node: SyntaxNode): string | null {
   if (node.type !== 'string') return null;
   const parts = node.namedChildren.filter((child) => child.type !== 'comment');
   const [only] = parts;
@@ -568,7 +573,7 @@ export function rAssignCallBinding(call: SyntaxNode): RAssignBinding | null {
   }
   if (!delayed) {
     const inherits = matchedValue(list, formals, 'inherits');
-    if (inherits !== null && inherits.type !== 'false') return null;
+    if (inherits !== null && !isLiteralFalse(inherits)) return null;
   }
   const nameNode = matchedValue(list, formals, 'x');
   const value = matchedValue(list, formals, 'value');
@@ -599,7 +604,7 @@ export function rUnmodelledAssignBinding(
   const list = call.childForFieldName('arguments');
   if (list === null) return null;
   const inherits = matchedValue(list, ASSIGN_FORMALS, 'inherits');
-  if (inherits !== null && inherits.type !== 'false') return null;
+  if (inherits !== null && !isLiteralFalse(inherits)) return null;
   const envir = getRMatchedArgument(list, ASSIGN_FORMALS, 'envir');
   if (envir !== null) {
     // `envir` wins over `pos`.

@@ -157,6 +157,12 @@ describe('rFunctionLexicalNames: ordinary assignments', () => {
     expect(namesOf('f <- function(a) { h <- function(b) { c <- identity; b }; a }')).toEqual(['a']);
   });
 
+  it('reads a quoted assignment target as the bare one, unless the value is a constant', () => {
+    expect(
+      namesOf('f <- function() { "a" <- identity; \'b\' = g(); identity -> "c"; "d" <- 2 }'),
+    ).toEqual(['a', 'b', 'c']);
+  });
+
   it('reads assign() and delayedAssign() with a literal name, and list2env() into environment(); not with()', () => {
     expect(
       namesOf('f <- function() { assign("a", identity); delayedAssign("b", g()); with(e, c) }'),
