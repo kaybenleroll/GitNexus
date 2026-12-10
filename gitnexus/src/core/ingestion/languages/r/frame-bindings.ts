@@ -13,11 +13,14 @@ import {
   LIST2ENV_FORMALS,
   getRMatchedArgument,
   isCurrentEnvironment,
-  isRLiteralFalse,
   plainStringText,
+  rArgumentName,
   rList2EnvEntries,
+  rPipedInput,
 } from './naming-argument.js';
 
+/** `do.call`'s formals, in order (base package). */
+const DO_CALL_FORMALS: readonly string[] = ['what', 'args', 'quote', 'envir'];
 /** `makeActiveBinding`'s formals, in order (base package). */
 const ACTIVE_BINDING_FORMALS: readonly string[] = ['sym', 'fun', 'env'];
 
@@ -43,6 +46,37 @@ function isMinusOne(node: SyntaxNode | null): boolean {
   return operand === '1' || operand === '1L';
 }
 
+/** The text of a raw string, `r"(..)"` and its other delimiters, else null. */
+function rawStringText(node: SyntaxNode): string | null {
+  if (node.type !== 'string') return null;
+  const match = /^[rR](["'])(-*)(?:\((.*)\)|\[(.*)\]|\{(.*)\})\2\1$/s.exec(node.text);
+  return (match?.[3] ?? match?.[4] ?? match?.[5]) || null;
+}
+
+/**
+ * The name a string binds: a plain or raw string. One that contains a backtick is another name
+ * than the backticked call name, so it binds nothing the rule reads.
+ */
+export function rQuotedName(node: SyntaxNode): string | null {
+  const name = plainStringText(node) ?? rawStringText(node);
+  return name === null || name.includes('`') ? null : name;
+}
+
+/** Whether `node` is `sys.frame(sys.nframe())`: the current frame. */
+function isOwnSysFrame(node: SyntaxNode): boolean {
+  if (node.type !== 'call' || rCalleeIn(node, 'base') !== 'sys.frame') return false;
+  const args =
+    node
+      .childForFieldName('arguments')
+      ?.namedChildren.filter((child) => child.type === 'argument') ?? [];
+  const which = args.length === 1 ? args[0].childForFieldName('value') : null;
+  return (
+    which?.type === 'call' &&
+    rCalleeIn(which, 'base') === 'sys.nframe' &&
+    !which.childForFieldName('arguments')?.namedChildren.some((child) => child.type === 'argument')
+  );
+}
+
 /** The value of the argument R matches to `formal`; undefined when no argument reaches it. */
 type Matched = (formal: string) => SyntaxNode | null | undefined;
 
@@ -63,7 +97,7 @@ function assignsHere(matched: Matched, aliases: ReadonlySet<string>): boolean {
     (target?.type === 'identifier' && aliases.has(rBareName(target.text)));
   const envir = matched('envir');
   // `envir` wins over `pos`.
-  if (envir !== undefined) return isHere(envir);
+  if (envir !== undefined) return isHere(envir) || (envir !== null && isOwnSysFrame(envir));
   const pos = matched('pos');
   return pos === undefined || isHere(pos) || isMinusOne(pos);
 }
@@ -72,20 +106,56 @@ const bindingOf = (
   nameNode: SyntaxNode | null | undefined,
   value: SyntaxNode | null | undefined,
 ): readonly RFrameBinding[] => {
-  const name = nameNode ? plainStringText(nameNode) : null;
+  const name = nameNode ? rQuotedName(nameNode) : null;
   return name === null || !value ? [] : [{ name, value }];
 };
 
 function assignBindings(matched: Matched, aliases: ReadonlySet<string>): readonly RFrameBinding[] {
-  const inherits = matched('inherits');
-  if (inherits && !isRLiteralFalse(inherits)) return [];
+  // `inherits = TRUE` still writes this frame or an enclosing one the name is then read from.
   return assignsHere(matched, aliases) ? bindingOf(matched('x'), matched('value')) : [];
+}
+
+/**
+ * The arguments of `input |> assign(..)`: the named ones take their formals and `input` and then
+ * the unnamed ones fill the rest in order. An argument name that spells no formal exactly gives up.
+ */
+function matchedPiped(list: SyntaxNode, input: SyntaxNode): Matched | null {
+  const bound = new Map<string, SyntaxNode | null>();
+  const unnamed: (SyntaxNode | null)[] = [input];
+  for (const argument of list.namedChildren) {
+    if (argument.type !== 'argument') continue;
+    const name = argument.childForFieldName('name');
+    const value = argument.childForFieldName('value');
+    if (name === null) unnamed.push(value);
+    else if (!ASSIGN_FORMALS.includes(rArgumentName(name))) return null;
+    else bound.set(rArgumentName(name), value);
+  }
+  let next = 0;
+  for (const formal of ASSIGN_FORMALS) {
+    if (bound.has(formal) || next >= unnamed.length) continue;
+    bound.set(formal, unnamed[next++]);
+  }
+  return (formal) => bound.get(formal);
+}
+
+/** What `do.call("assign", list(..))` with no `envir` of its own binds. */
+function doCallBindings(list: SyntaxNode, aliases: ReadonlySet<string>): readonly RFrameBinding[] {
+  const matched = matchedIn(list, DO_CALL_FORMALS);
+  const what = matched('what');
+  const args = matched('args');
+  if (!what || matched('envir') !== undefined) return [];
+  const isAssign =
+    what.type === 'identifier' ? what.text === 'assign' : plainStringText(what) === 'assign';
+  if (!isAssign || args?.type !== 'call' || rCalleeIn(args, 'base') !== 'list') return [];
+  const inner = args.childForFieldName('arguments');
+  return inner === null ? [] : assignBindings(matchedIn(inner, ASSIGN_FORMALS), aliases);
 }
 
 /**
  * What a call binds in the frame it runs in beyond what `rAssignCallBinding` and
  * `rList2EnvBindings` read: `assign` with `envir`, `pos` or `base::`, `delayedAssign` with
- * `assign.env` or `base::`, `base::list2env` and `makeActiveBinding`.
+ * `assign.env` or `base::`, `base::list2env`, `makeActiveBinding`, `do.call("assign", ..)` and
+ * `v |> assign(..)`.
  */
 export function rUnmodelledBindings(
   call: SyntaxNode,
@@ -96,7 +166,14 @@ export function rUnmodelledBindings(
   const list = call.childForFieldName('arguments');
   if (name === undefined || list === null) return [];
   const qualified = call.childForFieldName('function')?.type === 'namespace_operator';
+  const input = rPipedInput(call);
+  if (input !== null) {
+    const matched = name === 'assign' ? matchedPiped(list, input) : null;
+    return matched === null ? [] : assignBindings(matched, aliases);
+  }
   switch (name) {
+    case 'do.call':
+      return doCallBindings(list, aliases);
     case 'assign':
       return assignBindings(matchedIn(list, ASSIGN_FORMALS), aliases);
     case 'delayedAssign': {
@@ -125,7 +202,7 @@ export function rUnmodelledBindings(
 /** The name a target or argument spells: an identifier, or a string with plain content. */
 function spelledName(node: SyntaxNode | null | undefined): string | null {
   if (node?.type === 'identifier') return rBareName(node.text);
-  return node ? plainStringText(node) : null;
+  return node ? rQuotedName(node) : null;
 }
 
 /** The two sides of `target <- value`, `=`, `<<-`, `->` and `->>`; null for any other node. */
@@ -157,7 +234,7 @@ function variableBinding(
   if (list === null || (callee !== 'assign' && callee !== 'delayedAssign')) return null;
   const matched = matchedIn(list, callee === 'assign' ? ASSIGN_FORMALS : DELAYED_ASSIGN_FORMALS);
   const nameNode = matched('x');
-  const name = nameNode ? plainStringText(nameNode) : null;
+  const name = nameNode ? rQuotedName(nameNode) : null;
   return name === null ? null : { name, value: matched('value') ?? null, outward: false };
 }
 
