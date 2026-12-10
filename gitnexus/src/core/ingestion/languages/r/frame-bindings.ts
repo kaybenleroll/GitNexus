@@ -138,17 +138,19 @@ function matchedPiped(list: SyntaxNode, input: SyntaxNode): Matched | null {
   return (formal) => bound.get(formal);
 }
 
-/** What `do.call("assign", list(..))` with no `envir` of its own binds. */
-function doCallBindings(list: SyntaxNode, aliases: ReadonlySet<string>): readonly RFrameBinding[] {
+/**
+ * The `assign` arguments of `do.call("assign", list(..))` with no `envir` of its own, else null.
+ */
+function doCallAssign(list: SyntaxNode): Matched | null {
   const matched = matchedIn(list, DO_CALL_FORMALS);
   const what = matched('what');
   const args = matched('args');
-  if (!what || matched('envir') !== undefined) return [];
+  if (!what || matched('envir') !== undefined) return null;
   const isAssign =
     what.type === 'identifier' ? what.text === 'assign' : plainStringText(what) === 'assign';
-  if (!isAssign || args?.type !== 'call' || rCalleeIn(args, 'base') !== 'list') return [];
+  if (!isAssign || args?.type !== 'call' || rCalleeIn(args, 'base') !== 'list') return null;
   const inner = args.childForFieldName('arguments');
-  return inner === null ? [] : assignBindings(matchedIn(inner, ASSIGN_FORMALS), aliases);
+  return inner === null ? null : matchedIn(inner, ASSIGN_FORMALS);
 }
 
 /**
@@ -172,8 +174,10 @@ export function rUnmodelledBindings(
     return matched === null ? [] : assignBindings(matched, aliases);
   }
   switch (name) {
-    case 'do.call':
-      return doCallBindings(list, aliases);
+    case 'do.call': {
+      const matched = doCallAssign(list);
+      return matched === null ? [] : assignBindings(matched, aliases);
+    }
     case 'assign':
       return assignBindings(matchedIn(list, ASSIGN_FORMALS), aliases);
     case 'delayedAssign': {
@@ -197,6 +201,36 @@ export function rUnmodelledBindings(
     default:
       return [];
   }
+}
+
+/**
+ * What a piped `assign`, `do.call("assign", ..)` or `list2env` rebinds as a variable of the frame
+ * it is written in: a write into the current frame, or one through the variable itself
+ * (`list2env(list(e = x), e)`). A write of the name into another environment is not one. Plain
+ * `assign` and `delayedAssign` are read by `variableBinding`.
+ */
+function rebindingsOf(call: SyntaxNode): readonly RFrameBinding[] {
+  if (call.type !== 'call') return [];
+  const callee = rCalleeIn(call, 'base');
+  const list = call.childForFieldName('arguments');
+  if (callee === undefined || list === null) return [];
+  if (callee === 'list2env') {
+    const matched = matchedIn(list, LIST2ENV_FORMALS);
+    const target = matched('envir') ?? null;
+    return rList2EnvEntries(matched('x') ?? null).filter(
+      ({ name }) =>
+        isFrameEnvironment(target) ||
+        (target?.type === 'identifier' && rBareName(target.text) === name),
+    );
+  }
+  let matched: Matched | null = null;
+  const input = rPipedInput(call);
+  if (callee === 'do.call') matched = doCallAssign(list);
+  else if (callee === 'assign' && input !== null) matched = matchedPiped(list, input);
+  if (matched === null) return [];
+  const nameNode = matched('x');
+  const name = nameNode ? rQuotedName(nameNode) : null;
+  return name === null ? [] : assignBindings(matched, new Set([name]));
 }
 
 /** The name a target or argument spells: an identifier, or a string with plain content. */
@@ -240,8 +274,8 @@ function variableBinding(
 
 /**
  * Per frame (node id of a function or block), the variables that stand for that frame's own
- * environment: the frame binds the name, every binding of it there is a bare `environment()`, and
- * it is neither a formal nor a `for` variable. A name that `<<-` or `->>` gives anything else,
+ * environment: the frame binds the name, every binding of it there is a bare `environment()`
+ * (`rebindingsOf` included), and it is neither a formal nor a `for` variable. A name that `<<-` or `->>` gives anything else,
  * anywhere in the file, is left out. Writes through the variable (`v$x <- 1`) are not bindings of
  * it. One linear pass with an explicit stack.
  */
@@ -276,6 +310,10 @@ export function rEnvironmentAliases(
         const isEnvironment = isCurrentEnvironment(binding.value);
         if (!binding.outward) record(frame, binding.name, isEnvironment);
         else if (!isEnvironment) rebound.add(binding.name);
+      }
+      // These only stop a variable being followed; they never make one stand for the frame.
+      for (const { name, value } of rebindingsOf(node)) {
+        if (!isCurrentEnvironment(value)) record(frame, name, false);
       }
     }
     for (const child of node.namedChildren) pending.push({ node: child, frame });
