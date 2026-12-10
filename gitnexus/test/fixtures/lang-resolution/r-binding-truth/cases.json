@@ -1919,8 +1919,8 @@
  },
  {
   "id": "275",
-  "name": "top-level helper <- memoise::memoise(helper), call in a nested function",
-  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nhelper <- memoise::memoise(helper)\nf <- function() {\n  k <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  k()\n}\n",
+  "name": "top-level helper <- compiler::cmpfun(helper), call in a nested function",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nhelper <- compiler::cmpfun(helper)\nf <- function() {\n  k <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  k()\n}\n",
   "r": "outer",
   "expect": 1
  },
@@ -2259,5 +2259,54 @@
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  base::list2env(list(helper = g), e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
   "r": "g",
   "expect": 1
+ },
+ {
+  "id": "324",
+  "name": "limit: evalq(assign(), envir = environment())",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  evalq(assign(\"helper\", g), envir = environment())\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": 1
+ },
+ {
+  "id": "325",
+  "name": "limit: evalq(assign(), environment()), positional",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  evalq(assign(\"helper\", g), environment())\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": 1
+ },
+ {
+  "id": "326",
+  "name": "limit: base::assign after the nested call has run",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  h <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  h()\n  base::assign(\"helper\", g)\n}\n",
+  "r": "outer",
+  "expect": null
+ },
+ {
+  "id": "327",
+  "name": "limit: assign(envir = environment()) after the nested call has run",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  h <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  h()\n  assign(\"helper\", g, envir = environment())\n}\n",
+  "r": "outer",
+  "expect": null
+ },
+ {
+  "id": "328",
+  "name": "limit: do.call(\"assign\") after the nested call has run",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  h <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  h()\n  do.call(\"assign\", list(\"helper\", g))\n}\n",
+  "r": "outer",
+  "expect": null
+ },
+ {
+  "id": "329",
+  "name": "limit: e$helper <- after the nested call has run",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  h <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  h()\n  e <- environment()\n  e$helper <- g\n}\n",
+  "r": "outer",
+  "expect": null
+ },
+ {
+  "id": "330",
+  "name": "limit: helper <<- g after the nested call has run",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  h <- function() {\n    helper()\n    helper <- function() cat(\"CALLED:local2\\n\")\n  }\n  h()\n  helper <<- g\n}\n",
+  "r": "outer",
+  "expect": null
  }
 ]
