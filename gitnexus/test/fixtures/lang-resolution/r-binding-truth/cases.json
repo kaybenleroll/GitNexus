@@ -2154,5 +2154,110 @@
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  `helper` <- function() cat(\"CALLED:local\\n\")\n  helper()\n}\n",
   "r": "local",
   "expect": 1
+ },
+ {
+  "id": "309",
+  "name": "e <- environment(), list2env() rebinds e, assign(envir = e)",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  list2env(list(e = new.env()), environment())\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "310",
+  "name": "e <- environment(), base::list2env() rebinds e, e$helper <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  base::list2env(list(e = new.env()), environment())\n  e$helper <- g\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "311",
+  "name": "e <- environment(), do.call(\"assign\") rebinds e, assign(envir = e)",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  do.call(\"assign\", list(\"e\", new.env()))\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "312",
+  "name": "e <- environment(), list2env() through e rebinds e",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  list2env(list(e = new.env()), e)\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "313",
+  "name": "e <- environment(), do.call(\"assign\", envir = e) rebinds e, e[[\"helper\"]] <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  do.call(\"assign\", list(\"e\", new.env(), envir = e))\n  e[[\"helper\"]] <- g\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "314",
+  "name": "e <- environment(), \"e\" |> assign(new.env()), assign(envir = e)",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  \"e\" |> assign(new.env())\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "315",
+  "name": "e <- environment(), list2env() of another name keeps e followed",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  list2env(list(x = 1), environment())\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "316",
+  "name": "e <- environment(), list2env() of e into new.env() keeps e followed",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  list2env(list(e = 1), new.env())\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "317",
+  "name": "e <- environment(), e$e <- new.env() leaves e the frame",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  e$e <- new.env()\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": null
+ },
+ {
+  "id": "318",
+  "name": "limit: e rebound by list2env() through a second variable",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  d <- environment()\n  list2env(list(e = new.env()), d)\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": null
+ },
+ {
+  "id": "319",
+  "name": "limit: e rebound by d$e <- through a second variable",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  d <- environment()\n  d$e <- new.env()\n  assign(\"helper\", g, envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": null
+ },
+ {
+  "id": "320",
+  "name": "limit: delayedAssign(assign.env = e)",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  delayedAssign(\"helper\", g, assign.env = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": 1
+ },
+ {
+  "id": "321",
+  "name": "limit: makeActiveBinding() into e",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  makeActiveBinding(\"helper\", function() g, e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g+error",
+  "expect": 1
+ },
+ {
+  "id": "322",
+  "name": "limit: list2env() into e",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  list2env(list(helper = g), e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": 1
+ },
+ {
+  "id": "323",
+  "name": "limit: base::list2env() into e",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  base::list2env(list(helper = g), e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": 1
  }
 ]
