@@ -590,7 +590,7 @@ export function rAssignCallBinding(call: SyntaxNode): RAssignBinding | null {
 }
 
 /** Whether `node` is a bare `environment()`, which R evaluates to the current frame. */
-function isCurrentEnvironment(node: SyntaxNode | null): boolean {
+export function isCurrentEnvironment(node: SyntaxNode | null): boolean {
   if (node?.type !== 'call' || node.childForFieldName('function')?.text !== 'environment') {
     return false;
   }

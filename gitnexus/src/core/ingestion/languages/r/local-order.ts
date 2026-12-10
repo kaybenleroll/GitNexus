@@ -19,7 +19,7 @@ import {
   rList2EnvBindings,
   plainStringText,
 } from './naming-argument.js';
-import { rUnmodelledBindings } from './frame-bindings.js';
+import { rAliasWriteBindings, rEnvironmentAliases, rUnmodelledBindings } from './frame-bindings.js';
 import { moduleFunctionDefsByName, pickRepeatedModuleDef } from './repeated-functions.js';
 
 /**
@@ -171,6 +171,8 @@ export interface RUnknownBinding {
 
 type Binding = { readonly name: string; readonly at: SyntaxNode['startPosition'] };
 
+const NONE: ReadonlySet<string> = new Set();
+
 /** The names function literals define, and the `assign` calls among those definitions. */
 interface Definitions {
   readonly names: Set<string>;
@@ -178,10 +180,14 @@ interface Definitions {
 }
 
 /** The bindings an `assign`, `delayedAssign` or `list2env` call makes without a definition node. */
-function callBindingsOf(call: SyntaxNode, defined: Definitions): readonly Binding[] {
+function callBindingsOf(
+  call: SyntaxNode,
+  defined: Definitions,
+  aliases: ReadonlySet<string>,
+): readonly Binding[] {
   const binding = rAssignCallBinding(call);
   const entries =
-    binding === null ? [...rList2EnvBindings(call), ...rUnmodelledBindings(call)] : [];
+    binding === null ? [...rList2EnvBindings(call), ...rUnmodelledBindings(call, aliases)] : [];
   if ((binding === null && entries.length === 0) || !rAssignBindsName(call)) return [];
   const at = call.endPosition;
   if (binding === null) {
@@ -200,8 +206,12 @@ function callBindingsOf(call: SyntaxNode, defined: Definitions): readonly Bindin
 }
 
 /** The bindings `node` makes that have no definition node, and the names it defines. */
-function bindingsOf(node: SyntaxNode, defined: Definitions): readonly Binding[] {
-  if (node.type === 'call') return callBindingsOf(node, defined);
+function bindingsOf(
+  node: SyntaxNode,
+  defined: Definitions,
+  aliases: ReadonlySet<string>,
+): readonly Binding[] {
+  if (node.type === 'call') return callBindingsOf(node, defined, aliases);
   if (node.type === 'for_statement') {
     const variable = node.childForFieldName('variable');
     return variable === null ? [] : [{ name: variable.text, at: variable.endPosition }];
@@ -265,20 +275,24 @@ export function rUnknownBindings(
 ): { bindings: RUnknownBinding[]; assignDefinitions: string[] } {
   const found: RUnknownBinding[] = [];
   const defined: Definitions = { names: new Set(), assignCalls: [] };
-  const pending = [{ node: root, frame: positionKey(root) }];
+  const aliases = rEnvironmentAliases(root, blockScopes);
+  const pending = [{ node: root, frame: positionKey(root), held: aliases.get(root.id) ?? NONE }];
   for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
     const { node } = item;
-    const frame =
-      node.type === 'function_definition' || blockScopes.has(node.id)
-        ? positionKey(node)
-        : item.frame;
+    const opensFrame = node.type === 'function_definition' || blockScopes.has(node.id);
+    const frame = opensFrame ? positionKey(node) : item.frame;
+    const held = opensFrame ? (aliases.get(node.id) ?? NONE) : item.held;
     const outside = blockScopes.has(node.id)
       ? (frameNames.get(node.id) ?? []).map((name) => ({ name, at: node.startPosition }))
       : [];
-    for (const { name, at } of [...outside, ...bindingsOf(node, defined)]) {
+    const written = rAliasWriteBindings(node, held).map(({ name }) => ({
+      name,
+      at: node.endPosition,
+    }));
+    for (const { name, at } of [...outside, ...written, ...bindingsOf(node, defined, held)]) {
       found.push({ frame, name: rBareName(name), line: at.row + 1, col: at.column });
     }
-    for (const child of node.namedChildren) pending.push({ node: child, frame });
+    for (const child of node.namedChildren) pending.push({ node: child, frame, held });
   }
   return {
     bindings: found.filter((binding) => defined.names.has(binding.name)),

@@ -1601,5 +1601,124 @@
   "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  makeActiveBinding(\"helper\", function() function() cat(\"CALLED:local\\n\"), new.env())\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
   "r": "outer",
   "expect": 1
+ },
+ {
+  "id": "230",
+  "name": "e <- environment(), assign(envir = e)",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  assign(\"helper\", function() cat(\"CALLED:local\\n\"), envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": null
+ },
+ {
+  "id": "231",
+  "name": "control: e <- new.env(), assign(envir = e)",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- new.env()\n  assign(\"helper\", function() cat(\"CALLED:local\\n\"), envir = e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "232",
+  "name": "e <- environment(), assign() third positional e",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  assign(\"helper\", function() cat(\"CALLED:local\\n\"), e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": null
+ },
+ {
+  "id": "233",
+  "name": "control: e <- new.env(), assign() third positional e",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- new.env()\n  assign(\"helper\", function() cat(\"CALLED:local\\n\"), e)\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "234",
+  "name": "e <- environment(), e$helper <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  e$helper <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": null
+ },
+ {
+  "id": "235",
+  "name": "control: e <- new.env(), e$helper <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- new.env()\n  e$helper <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "236",
+  "name": "e <- environment(), e$\"helper\" <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  e$\"helper\" <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": null
+ },
+ {
+  "id": "237",
+  "name": "control: e <- new.env(), e$\"helper\" <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- new.env()\n  e$\"helper\" <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "238",
+  "name": "e <- environment(), e[[\"helper\"]] <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  e[[\"helper\"]] <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": null
+ },
+ {
+  "id": "239",
+  "name": "control: e <- new.env(), e[[\"helper\"]] <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- new.env()\n  e[[\"helper\"]] <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "240",
+  "name": "e <- environment() then e <- new.env(), e$helper <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  e <- new.env()\n  e$helper <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "241",
+  "name": "e <- environment(), e$helper <- a constant",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  e$helper <- 2\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "242",
+  "name": "e <- environment(), e$helper <- NULL",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  e$helper <- NULL\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
+ },
+ {
+  "id": "243",
+  "name": "limit: e <- new.env() then e <- environment(), e$helper <-",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- new.env()\n  e <- environment()\n  e$helper <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": 1
+ },
+ {
+  "id": "244",
+  "name": "limit: write through e inside local({})",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  local({ assign(\"helper\", g, envir = e) })\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "g",
+  "expect": 1
+ },
+ {
+  "id": "245",
+  "name": "limit: e a formal defaulting to environment()",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function(e = environment()) {\n  e$helper <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "local",
+  "expect": 1
+ },
+ {
+  "id": "246",
+  "name": "e rebound by <<- in a nested function",
+  "src": "helper <- function() cat(\"CALLED:outer\\n\")\ng <- function() cat(\"CALLED:g\\n\")\nf <- function() {\n  e <- environment()\n  h <- function() e <<- new.env()\n  h()\n  e$helper <- function() cat(\"CALLED:local\\n\")\n  helper()\n  helper <- function() cat(\"CALLED:local2\\n\")\n}\n",
+  "r": "outer",
+  "expect": 1
  }
 ]
