@@ -7,7 +7,7 @@
  * what R 4.6.1 ran (`outer`, `local`, `identity`, `g` (the top-level `g`), `formal`, `error`,
  * `not called`, joined with `+`); `expect` is the 1-based line of the definition the one edge must
  * reach, or null for no edge. Where `expect` differs from `r` the difference is a known limit of
- * the R support.
+ * the R support. The result of row 204 (`isolate`) needs shiny attached (R 4.6.1, shiny 1.14.0).
  *
  * Each snippet is a repository of its own, so same-named definitions of two snippets cannot join.
  */
