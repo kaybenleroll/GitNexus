@@ -17,6 +17,7 @@ import {
   rAssignCallBinding,
   rAssignMintsDefinition,
   rList2EnvBindings,
+  rUnmodelledAssignBinding,
 } from './naming-argument.js';
 import { moduleFunctionDefsByName, pickRepeatedModuleDef } from './repeated-functions.js';
 
@@ -179,8 +180,14 @@ interface Definitions {
 function callBindingsOf(call: SyntaxNode, defined: Definitions): readonly Binding[] {
   const binding = rAssignCallBinding(call);
   const entries = binding === null ? rList2EnvBindings(call) : [];
-  if ((binding === null && entries.length === 0) || !rAssignBindsName(call)) return [];
+  const unmodelled = binding === null ? rUnmodelledAssignBinding(call) : null;
+  if ((binding === null && unmodelled === null && entries.length === 0) || !rAssignBindsName(call))
+    return [];
   const at = call.endPosition;
+  if (unmodelled !== null) {
+    const { name, value } = unmodelled;
+    return value.type === 'function_definition' || isLexicalAssignment(value) ? [{ name, at }] : [];
+  }
   if (binding === null) {
     return entries
       .filter(({ value }) => value.type !== 'null' && !isRConstantValue(value))

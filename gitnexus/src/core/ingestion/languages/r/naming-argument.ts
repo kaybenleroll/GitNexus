@@ -577,6 +577,46 @@ export function rAssignCallBinding(call: SyntaxNode): RAssignBinding | null {
   return name === null ? null : { name, nameNode, value };
 }
 
+/** Whether `node` is a bare `environment()`, which R evaluates to the current frame. */
+function isCurrentEnvironment(node: SyntaxNode | null): boolean {
+  if (node?.type !== 'call' || node.childForFieldName('function')?.text !== 'environment') {
+    return false;
+  }
+  const args = node.childForFieldName('arguments');
+  return args === null || !args.namedChildren.some((child) => child.type === 'argument');
+}
+
+/**
+ * What `base::assign("lit", value)` or `assign("lit", value, envir = environment())` binds in the
+ * frame the call runs in, or null. These forms get no definition node and no lexical name: only
+ * the call-before-local rule reads them, as a binding made before the call (`local-order.ts`).
+ * Null for a bare `assign` without `envir`, which {@link rAssignCallBinding} models.
+ */
+export function rUnmodelledAssignBinding(
+  call: SyntaxNode,
+): Pick<RAssignBinding, 'name' | 'value'> | null {
+  if (call.type !== 'call' || rCalleeIn(call, 'base') !== 'assign') return null;
+  const list = call.childForFieldName('arguments');
+  if (list === null) return null;
+  const inherits = matchedValue(list, ASSIGN_FORMALS, 'inherits');
+  if (inherits !== null && inherits.type !== 'false') return null;
+  const envir = getRMatchedArgument(list, ASSIGN_FORMALS, 'envir');
+  if (envir !== null) {
+    // `envir` wins over `pos`.
+    if (!isCurrentEnvironment(envir.childForFieldName('value'))) return null;
+  } else if (
+    call.childForFieldName('function')?.type !== 'namespace_operator' ||
+    getRMatchedArgument(list, ASSIGN_FORMALS, 'pos') !== null
+  ) {
+    return null;
+  }
+  const nameNode = matchedValue(list, ASSIGN_FORMALS, 'x');
+  const value = matchedValue(list, ASSIGN_FORMALS, 'value');
+  if (nameNode === null || value === null) return null;
+  const name = plainStringText(nameNode);
+  return name === null ? null : { name, value };
+}
+
 /**
  * Which `assign`, `delayedAssign` and `list2env` calls of a tree act on the frame they are written
  * in. `binds`: R binds the name there, so it is a lexical name or a definition and an earlier
@@ -596,7 +636,13 @@ interface RRunPosition {
 const IN_FRAME: RRunPosition = { binds: true, mints: true };
 const ELSEWHERE: RRunPosition = { binds: false, mints: false };
 
-const BINDING_CALLEES: ReadonlySet<string> = new Set(['assign', 'delayedAssign', 'list2env']);
+const BINDING_CALLEES: ReadonlySet<string> = new Set([
+  'assign',
+  'base::assign',
+  'base:::assign',
+  'delayedAssign',
+  'list2env',
+]);
 
 /** Callees that evaluate any argument in place: the name is bound, but no definition is minted. */
 const NAME_ONLY_CALLEES: ReadonlySet<string> = new Set([
@@ -752,14 +798,7 @@ export function rList2EnvBindings(call: SyntaxNode): readonly RList2EnvBinding[]
   if (call.type !== 'call' || call.childForFieldName('function')?.text !== 'list2env') return [];
   const list = call.childForFieldName('arguments');
   if (list === null) return [];
-  const envir = matchedValue(list, LIST2ENV_FORMALS, 'envir');
-  if (envir?.type !== 'call' || envir.childForFieldName('function')?.text !== 'environment') {
-    return [];
-  }
-  const envirArgs = envir.childForFieldName('arguments');
-  if (envirArgs !== null && envirArgs.namedChildren.some((child) => child.type === 'argument')) {
-    return [];
-  }
+  if (!isCurrentEnvironment(matchedValue(list, LIST2ENV_FORMALS, 'envir'))) return [];
   const source = matchedValue(list, LIST2ENV_FORMALS, 'x');
   if (source?.type !== 'call' || source.childForFieldName('function')?.text !== 'list') return [];
   const bindings: RList2EnvBinding[] = [];
