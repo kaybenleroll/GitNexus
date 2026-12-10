@@ -511,11 +511,18 @@ export function isRNonNamingArgumentCapture(captureMap: CaptureMap): boolean {
 }
 
 /** `assign`'s formals, in order (base package). */
-const ASSIGN_FORMALS: readonly string[] = ['x', 'value', 'pos', 'envir', 'inherits', 'immediate'];
+export const ASSIGN_FORMALS: readonly string[] = [
+  'x',
+  'value',
+  'pos',
+  'envir',
+  'inherits',
+  'immediate',
+];
 /** `delayedAssign`'s formals, in order (base package). */
-const DELAYED_ASSIGN_FORMALS: readonly string[] = ['x', 'value', 'eval.env', 'assign.env'];
+export const DELAYED_ASSIGN_FORMALS: readonly string[] = ['x', 'value', 'eval.env', 'assign.env'];
 /** `list2env`'s formals, in order (base package). */
-const LIST2ENV_FORMALS: readonly string[] = ['x', 'envir', 'parent', 'hash', 'size'];
+export const LIST2ENV_FORMALS: readonly string[] = ['x', 'envir', 'parent', 'hash', 'size'];
 
 /** The matched value of `formal`, or null when no argument reaches it or it has no value. */
 function matchedValue(
@@ -527,7 +534,7 @@ function matchedValue(
 }
 
 /** Whether `node` is written `FALSE` or `F`. A rebound `F` is not detected. */
-function isLiteralFalse(node: SyntaxNode): boolean {
+export function isRLiteralFalse(node: SyntaxNode): boolean {
   return node.type === 'false' || (node.type === 'identifier' && node.text === 'F');
 }
 
@@ -573,7 +580,7 @@ export function rAssignCallBinding(call: SyntaxNode): RAssignBinding | null {
   }
   if (!delayed) {
     const inherits = matchedValue(list, formals, 'inherits');
-    if (inherits !== null && !isLiteralFalse(inherits)) return null;
+    if (inherits !== null && !isRLiteralFalse(inherits)) return null;
   }
   const nameNode = matchedValue(list, formals, 'x');
   const value = matchedValue(list, formals, 'value');
@@ -589,37 +596,6 @@ function isCurrentEnvironment(node: SyntaxNode | null): boolean {
   }
   const args = node.childForFieldName('arguments');
   return args === null || !args.namedChildren.some((child) => child.type === 'argument');
-}
-
-/**
- * What `base::assign("lit", value)` or `assign("lit", value, envir = environment())` binds in the
- * frame the call runs in, or null. These forms get no definition node and no lexical name: only
- * the call-before-local rule reads them, as a binding made before the call (`local-order.ts`).
- * Null for a bare `assign` without `envir`, which {@link rAssignCallBinding} models.
- */
-export function rUnmodelledAssignBinding(
-  call: SyntaxNode,
-): Pick<RAssignBinding, 'name' | 'value'> | null {
-  if (call.type !== 'call' || rCalleeIn(call, 'base') !== 'assign') return null;
-  const list = call.childForFieldName('arguments');
-  if (list === null) return null;
-  const inherits = matchedValue(list, ASSIGN_FORMALS, 'inherits');
-  if (inherits !== null && !isLiteralFalse(inherits)) return null;
-  const envir = getRMatchedArgument(list, ASSIGN_FORMALS, 'envir');
-  if (envir !== null) {
-    // `envir` wins over `pos`.
-    if (!isCurrentEnvironment(envir.childForFieldName('value'))) return null;
-  } else if (
-    call.childForFieldName('function')?.type !== 'namespace_operator' ||
-    getRMatchedArgument(list, ASSIGN_FORMALS, 'pos') !== null
-  ) {
-    return null;
-  }
-  const nameNode = matchedValue(list, ASSIGN_FORMALS, 'x');
-  const value = matchedValue(list, ASSIGN_FORMALS, 'value');
-  if (nameNode === null || value === null) return null;
-  const name = plainStringText(nameNode);
-  return name === null ? null : { name, value };
 }
 
 /**
@@ -646,7 +622,14 @@ const BINDING_CALLEES: ReadonlySet<string> = new Set([
   'base::assign',
   'base:::assign',
   'delayedAssign',
+  'base::delayedAssign',
+  'base:::delayedAssign',
   'list2env',
+  'base::list2env',
+  'base:::list2env',
+  'makeActiveBinding',
+  'base::makeActiveBinding',
+  'base:::makeActiveBinding',
 ]);
 
 /** Callees that evaluate any argument in place: the name is bound, but no definition is minted. */
@@ -804,7 +787,11 @@ export function rList2EnvBindings(call: SyntaxNode): readonly RList2EnvBinding[]
   const list = call.childForFieldName('arguments');
   if (list === null) return [];
   if (!isCurrentEnvironment(matchedValue(list, LIST2ENV_FORMALS, 'envir'))) return [];
-  const source = matchedValue(list, LIST2ENV_FORMALS, 'x');
+  return rList2EnvEntries(matchedValue(list, LIST2ENV_FORMALS, 'x'));
+}
+
+/** The names and values of the `list()` call given to `list2env` as `x`. */
+export function rList2EnvEntries(source: SyntaxNode | null): readonly RList2EnvBinding[] {
   if (source?.type !== 'call' || source.childForFieldName('function')?.text !== 'list') return [];
   const bindings: RList2EnvBinding[] = [];
   for (const argument of source.childForFieldName('arguments')?.namedChildren ?? []) {

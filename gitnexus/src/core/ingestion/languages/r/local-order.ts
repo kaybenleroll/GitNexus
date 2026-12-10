@@ -17,9 +17,9 @@ import {
   rAssignCallBinding,
   rAssignMintsDefinition,
   rList2EnvBindings,
-  rUnmodelledAssignBinding,
   plainStringText,
 } from './naming-argument.js';
+import { rUnmodelledBindings } from './frame-bindings.js';
 import { moduleFunctionDefsByName, pickRepeatedModuleDef } from './repeated-functions.js';
 
 /**
@@ -180,16 +180,12 @@ interface Definitions {
 /** The bindings an `assign`, `delayedAssign` or `list2env` call makes without a definition node. */
 function callBindingsOf(call: SyntaxNode, defined: Definitions): readonly Binding[] {
   const binding = rAssignCallBinding(call);
-  const entries = binding === null ? rList2EnvBindings(call) : [];
-  const unmodelled = binding === null ? rUnmodelledAssignBinding(call) : null;
-  if ((binding === null && unmodelled === null && entries.length === 0) || !rAssignBindsName(call))
-    return [];
+  const entries =
+    binding === null ? [...rList2EnvBindings(call), ...rUnmodelledBindings(call)] : [];
+  if ((binding === null && entries.length === 0) || !rAssignBindsName(call)) return [];
   const at = call.endPosition;
-  if (unmodelled !== null) {
-    const { name, value } = unmodelled;
-    return value.type === 'function_definition' || isLexicalAssignment(value) ? [{ name, at }] : [];
-  }
   if (binding === null) {
+    // A constant or `NULL` is not a function.
     return entries
       .filter(({ value }) => value.type !== 'null' && !isRConstantValue(value))
       .map(({ name }) => ({ name, at }));
